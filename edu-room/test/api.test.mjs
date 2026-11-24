@@ -117,13 +117,13 @@ test('부서는 자기 부서 것만 (API 로 직접 보내도 403)', async () =
   await call('/rows/a1', { method: 'DELETE', as: 'admin' });
 });
 
-test('겹치면 양보는 관리자만 정할 수 있다', async () => {
+test('겹치면 양보는 부서도 켜고 끌 수 있다 (자기 부서 줄)', async () => {
   await call('/rows', { method: 'POST', body: { ym: '2026-10', row: row('y1', '주간활동', { yieldOk: true }) }, as: 'ju' });
-  assert.equal((await month()).rows.find((r) => r.id === 'y1').yieldOk, false);
-  await call('/rows/y1', { method: 'PUT', body: { row: row('y1', '주간활동', { yieldOk: true }) }, as: 'admin' });
+  assert.equal((await month()).rows.find((r) => r.id === 'y1').yieldOk, true);
   await call('/rows/y1', { method: 'PUT', body: { row: row('y1', '주간활동', { yieldOk: false, prog: '부서가 고침' }) }, as: 'ju' });
   const y1 = (await month()).rows.find((r) => r.id === 'y1');
-  assert.equal(y1.yieldOk, true); assert.equal(y1.prog, '부서가 고침');
+  assert.equal(y1.yieldOk, false); assert.equal(y1.prog, '부서가 고침');
+  assert.equal((await call('/rows/seed0', { method: 'PUT', body: { row: { ...(await month()).rows[0], yieldOk: false } }, as: 'ju' })).status, 403); // 다른 부서 줄은 여전히 못 바꿈
   await call('/rows/y1', { method: 'DELETE', as: 'admin' });
 });
 
