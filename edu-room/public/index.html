@@ -273,6 +273,11 @@ table.form{width:100%;min-width:820px;border-collapse:collapse;table-layout:fixe
 .tp-day.on{color:var(--ink);font-weight:700}
 .tp-day.all{color:#1F4F9A;font-weight:700;line-height:26px;background:rgba(47,111,208,.05);border-bottom:1px solid #C5CAD2}
 .tp-mine.pend{border-style:dashed}
+.tp-busy.locked{touch-action:auto;cursor:default}
+.tp-busy.locked .tp-mine{cursor:default}
+.tp-busy.locked .tp-h{display:none}
+.tp-lock{height:30px;padding:0 10px;margin-right:6px;border:1px solid #C5CAD2;border-radius:15px;background:#F4F6F9;font-size:12.5px;font-weight:700;color:var(--ink)}
+.tp-lock.on{background:#EAF1FB;border-color:#2F6FD0;color:#1F4F9A}
 .tp-how{margin:2px 0 0 64px;font-size:12px;color:var(--muted)}
 .tp-free{position:absolute;top:20px;left:0;font-size:12px;color:#1E6B3A}
 .tp-side{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-left:44px}
@@ -881,7 +886,7 @@ function busyHTML(rid, r, t){
   }
   var y = TOP + LANE + 4, h = '';
   rows.forEach(function(rw){ rw.y = y; y += rw.n * LANE; });
-  h += '<div class="tp-busy" data-row="'+rid+'" data-days="'+mineDays.join(',')+'" style="height:'+(y+2)+'px">';
+  h += '<div class="tp-busy'+(tpUnlocked ? '' : ' locked')+'" data-row="'+rid+'" data-days="'+mineDays.join(',')+'" style="height:'+(y+2)+'px">';
   for (var x = 8; x <= 19; x++) h += '<span class="tp-tick" style="left:'+tpPos(x*60)+'%">'+hLabel(x)+'</span>';
   h += '<span class="tp-day all" data-d="0" style="top:'+TOP+'px;height:'+(LANE+4)+'px">매번</span>';
   rows.forEach(function(rw){
@@ -900,9 +905,11 @@ function busyHTML(rid, r, t){
     var allBad = rows.some(function(rw){ return rw.mine.some(function(m){ return m.kind === 'row'; }) && rw.list.some(function(x){ return x.s < t.e && t.s < x.e; }); });
     h += mineHTML(t.s, t.e, allBad, {kind:'all', d:0, top:TOP, h:LANE+4});
   }
-  h += '</div><div class="tp-how">'+(t
-    ? '맨 위 <b>매번</b> 네모를 끌면 모든 날 시간이 바뀌어요. 날짜 줄의 네모를 옆으로 끌면 <b>그날만</b> 시간이, 위아래로 끌면 <b>다른 날로</b> 옮겨져요.'
-    : '<b>매번</b> 줄의 빈 곳을 끌면 시간이 정해져요.')+' 날짜 줄의 빈 곳을 끌면 그날 하루만 더해져요. 10분 단위.</div>';
+  h += '</div><div class="tp-how"><button type="button" class="tp-lock'+(tpUnlocked ? ' on' : '')+'" data-act="tpLock">'+
+       (tpUnlocked ? '🔓 끌기 켜짐 · 잠그기' : '🔒 잠김 · 눌러서 끌기 켜기')+'</button> '+
+       (!tpUnlocked ? '잠겨 있으면 막대는 보기만 해요. 시간은 위 버튼이나 글자로 정해요.' : t
+    ? '맨 위 <b>매번</b> 네모를 끌면 모든 날 시간이 바뀌어요. 날짜 줄의 네모를 옆으로 끌면 <b>그날만</b> 시간이, 위아래로 끌면 <b>다른 날로</b> 옮겨져요. 날짜 줄의 빈 곳을 끌면 그날 하루만 더해져요. 10분 단위.'
+    : '<b>매번</b> 줄의 빈 곳을 끌면 시간이 정해져요. 날짜 줄의 빈 곳을 끌면 그날 하루만 더해져요. 10분 단위.')+'</div>';
   return h;
 }
 function tpPos(m){ return Math.max(0, Math.min(100, (m - TP_A) / (TP_B - TP_A) * 100)); }
@@ -913,6 +920,8 @@ function mineHTML(a, b, bad, o){
     '<i class="tp-h l" title="시작 시간"></i><b class="tp-lab">'+hm(a)+'~'+hm(b)+'</b><i class="tp-h r" title="끝 시간"></i></span>';
 }
 var tpDrag = null;
+/* 막대 끌기 잠금: 손가락으로 화면을 넘기다 막대를 건드려 시간이 바뀌지 않게, 휴대폰·태블릿은 잠긴 채 시작 */
+var tpUnlocked = !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 function tpMin(x, rect){ var m = TP_A + (x - rect.left) / rect.width * (TP_B - TP_A); return Math.round(m / 10) * 10; }
 function tpRowAt(bar, y){   // 화면 높이 → 날짜 줄 (매번 줄은 0)
   var best = null;
@@ -947,7 +956,7 @@ document.getElementById('main').addEventListener('input', function(e){
   drawMine(bar, mine, Math.max(TP_A, t.s), Math.min(TP_B, t.e), 0);
 });
 document.getElementById('main').addEventListener('pointerdown', function(e){
-  var bar = e.target.closest('.tp-busy'); if (!bar || e.button > 0) return;
+  var bar = e.target.closest('.tp-busy'); if (!bar || e.button > 0 || bar.classList.contains('locked')) return;
   e.preventDefault();
   var rect = bar.getBoundingClientRect(), m = tpMin(e.clientX, rect), mine = e.target.closest('.tp-mine');
   var mode = e.target.closest('.tp-h.l') ? 'l' : e.target.closest('.tp-h.r') ? 'r' : mine ? 'move' : 'draw';
@@ -1500,6 +1509,7 @@ document.addEventListener('click', function(e){
     case 'pkWd': case 'pkDay': return pickAction(b);
     case 'pkClose': openPick = null; return render();
     case 'tp': return timePick(b);
+    case 'tpLock': tpUnlocked = !tpUnlocked; return render();
     case 'tpClose':
       openTime = null; render();
       var nt = document.querySelector('[data-key="'+b.dataset.row+':note"]'); if (nt) nt.focus();
