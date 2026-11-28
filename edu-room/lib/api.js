@@ -93,9 +93,45 @@ async function route(request, env, url) {
     return json({ ok: true });
   }
   if (path === '/depts' && method === 'PUT') { admin(); return json(await changeDept(db, body)); }
+
+  // 소통 (건의·문의): 부서는 자기 부서 글만 보고 쓰고 지움, 관리자는 전부 보고 답함
+  if (path === '/posts' && method === 'GET') return json(await listPosts(db, who));
+  if (path === '/posts' && method === 'POST') {
+    if (who.role !== 'dept') throw new Bad('글은 부서로 들어와서 써 주세요.', 403);
+    const text = String(body.body || '').trim().slice(0, 2000);
+    if (!text) throw new Bad('내용을 적어 주세요.');
+    await db.prepare('INSERT INTO posts (id, room, dept, body, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(hex(crypto.getRandomValues(new Uint8Array(8))), ROOM, who.dept, text, Date.now()).run();
+    return json(await listPosts(db, who));
+  }
+  if ((m = path.match(/^\/posts\/([^/]+)$/))) {
+    const id = idOf(decodeURIComponent(m[1]));
+    const post = await db.prepare('SELECT dept FROM posts WHERE room = ? AND id = ?').bind(ROOM, id).first();
+    if (!post) throw new Bad('그 글은 이미 없어요.', 404);
+    if (method === 'PUT') {   // 관리자 답 (비우면 답 지움)
+      admin();
+      const reply = String(body.reply || '').trim().slice(0, 2000);
+      await db.prepare('UPDATE posts SET reply = ?, replied_at = ? WHERE room = ? AND id = ?').bind(reply || null, reply ? Date.now() : null, ROOM, id).run();
+      return json(await listPosts(db, who));
+    }
+    if (method === 'DELETE') {
+      if (who.role !== 'admin' && post.dept !== who.dept) throw new Bad('다른 부서 글은 지울 수 없어요.', 403);
+      await db.prepare('DELETE FROM posts WHERE room = ? AND id = ?').bind(ROOM, id).run();
+      return json(await listPosts(db, who));
+    }
+  }
   if (path === '/settings' && method === 'PUT') { admin(); return json(await changeSettings(db, body)); }
 
   return json({ error: '없는 주소예요.' }, 404);
+}
+
+/* ===== 소통 ===== */
+async function listPosts(db, who) {
+  const q = who.role === 'admin'
+    ? db.prepare('SELECT * FROM posts WHERE room = ? ORDER BY created_at DESC LIMIT 300').bind(ROOM)
+    : db.prepare('SELECT * FROM posts WHERE room = ? AND dept = ? ORDER BY created_at DESC LIMIT 300').bind(ROOM, who.dept);
+  const { results } = await q.all();
+  return { posts: results.map((p) => ({ id: p.id, dept: p.dept, body: p.body, at: p.created_at, reply: p.reply || '', repliedAt: p.replied_at || null })) };
 }
 
 /* ===== 한 달 불러오기 ===== */
@@ -106,12 +142,13 @@ async function monthPayload(env, ym) {
   await db.prepare(`DELETE FROM ops WHERE room = ?1 AND ym = ?2 AND (
       (type = 'remove' AND row_id NOT IN (SELECT id FROM rows WHERE room = ?1)) OR
       (json_extract(blk, '$.rowId') IS NOT NULL AND json_extract(blk, '$.rowId') NOT IN (SELECT id FROM rows WHERE room = ?1)))`).bind(ROOM, ym).run();
-  const [mo, rows, ops, depts, settings, times, holidays] = await Promise.all([
+  const [mo, rows, ops, depts, settings, waiting, times, holidays] = await Promise.all([
     db.prepare('SELECT confirmed, imported_from, imported_n, open_from, open_to FROM months WHERE room = ? AND ym = ?').bind(ROOM, ym).first(),
     db.prepare('SELECT * FROM rows WHERE room = ? AND ym = ? ORDER BY rowid').bind(ROOM, ym).all(),
     db.prepare('SELECT * FROM ops WHERE room = ? AND ym = ? ORDER BY rowid').bind(ROOM, ym).all(),
     db.prepare('SELECT name, color_idx, pin_hash, manager FROM depts WHERE room = ? ORDER BY sort, id').bind(ROOM).all(),
     db.prepare("SELECT key, value FROM settings WHERE room = ? AND key IN ('rules', 'admin_pin_hash')").bind(ROOM).all(),
+    db.prepare('SELECT COUNT(*) AS n FROM posts WHERE room = ? AND reply IS NULL').bind(ROOM).first(),
     // 이용시간 빠른 선택에 쓰는, 다른 달에 부서마다 쓴 시간
     db.prepare('SELECT dept, time, COUNT(*) AS n FROM rows WHERE room = ? AND ym <> ? AND time <> \'\' GROUP BY dept, time').bind(ROOM, ym).all(),
     getHolidays(env, ym),
@@ -127,6 +164,7 @@ async function monthPayload(env, ym) {
     depts: depts.results.map((d) => ({ name: d.name, ci: d.color_idx, hasPin: !!d.pin_hash, manager: d.manager || '' })),
     rules: set.rules || '',
     adminSet: !!set.admin_pin_hash,
+    postsWaiting: waiting ? waiting.n : 0, // 아직 답하지 않은 건의·문의 수 (관리자 '소통' 탭에 표시)
     times: times.results,
     holidays, // {'2026-10-09': '한글날'} 또는 null (못 받았고 저장된 것도 없음 → 화면의 기본 목록)
     today: kstToday(),
@@ -414,6 +452,7 @@ async function changeDept(db, { action, name, to, pin, manager }) {
     await db.batch([
       db.prepare('UPDATE depts SET name = ?2 WHERE room = ?3 AND name = ?1').bind(name, to, ROOM),
       db.prepare('UPDATE rows SET dept = ?2 WHERE room = ?3 AND dept = ?1').bind(name, to, ROOM),
+      db.prepare('UPDATE posts SET dept = ?2 WHERE room = ?3 AND dept = ?1').bind(name, to, ROOM),
       db.prepare("UPDATE rows SET pend_prev = json_set(pend_prev, '$.dept', ?2) WHERE room = ?3 AND json_extract(pend_prev, '$.dept') = ?1").bind(name, to, ROOM),
       db.prepare("UPDATE ops SET blk = json_set(blk, '$.dept', ?2) WHERE room = ?3 AND json_extract(blk, '$.dept') = ?1").bind(name, to, ROOM),
       db.prepare("UPDATE ops SET pend_prev = json_set(pend_prev, '$.dept', ?2) WHERE room = ?3 AND json_extract(pend_prev, '$.dept') = ?1").bind(name, to, ROOM),

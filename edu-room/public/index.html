@@ -324,6 +324,32 @@ table.mng{width:100%;max-width:640px;margin:0 auto;border-collapse:collapse;bord
 .mng .pin input{flex:1;min-width:0}
 .mng .pin .link{flex:none;margin-right:6px}
 .nw{white-space:nowrap}
+/* 소통 */
+.seg .cnt{display:inline-block;min-width:18px;height:18px;line-height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11.5px;margin-left:2px}
+.howto{border:1px solid #D4D7DC;border-radius:10px;background:#F7F8FA;margin-bottom:22px}
+.howto summary{cursor:pointer;padding:12px 16px;font-size:16px;font-weight:700}
+.howto summary span{font-size:12.5px;font-weight:500;color:var(--muted);margin-left:6px}
+.howto[open] summary span{display:none}
+.howto-b{padding:0 18px 14px;font-size:14px;line-height:1.7}
+.howto-b h3{font-size:15px;margin:14px 0 4px}
+.howto-b ol,.howto-b ul{margin:0;padding-left:20px}
+.howto-b p{margin:0}
+.talk-h{font-size:18px;margin:0 0 6px}
+.talk-note{font-size:13px;color:var(--muted);margin:0 0 8px}
+.talk-in{width:100%;border:1px solid #B9BEC6;border-radius:8px;padding:10px;font-size:14.5px;font-family:inherit;line-height:1.5;resize:vertical}
+.talk-send{display:flex;justify-content:flex-end;margin:8px 0 18px}
+.talk-none{color:#9AA0A8;font-size:14px}
+.post{border:1px solid #D4D7DC;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.post-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-bottom:6px}
+.post-h .link{margin-left:auto;color:#A11F1F}
+.post-at{font-size:12.5px;color:var(--muted)}
+.post-st{font-size:12px;font-weight:700;padding:1px 8px;border-radius:10px;background:#FFF1D6;color:#8A5A00}
+.post-st.done{background:#E3F2E8;color:#1E6B3A}
+.post-b{white-space:pre-wrap;font-size:14.5px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}
+.post-r{margin-top:10px;padding:10px 12px;background:#F4F6F9;border-radius:8px;font-size:14px;line-height:1.6;white-space:pre-wrap}
+.post-r.admin{display:flex;gap:8px;align-items:flex-end;background:transparent;padding:0;white-space:normal}
+.post-r.admin .btn{flex:none}
+.mchip{padding:2px 10px;border-radius:12px;font-size:13px;font-weight:700}
 .title .mgr{font-size:.7em;font-weight:500;color:var(--muted)}
 .mng .chip{display:block;width:28px;height:20px;border-radius:4px;margin:0 auto}
 .mng-note{max-width:640px;margin:12px auto 0;font-size:13px;color:var(--muted);line-height:1.6}
@@ -434,7 +460,7 @@ function api(method, path, body){
     }, function(){ throw new Error('인터넷 연결을 확인해 주세요.'); });
 }
 function setMonth(data){
-  DB.depts = data.depts; DB.rules = data.rules; DB.adminSet = data.adminSet; DB.times = data.times; DB.today = data.today;
+  DB.depts = data.depts; DB.rules = data.rules; DB.adminSet = data.adminSet; DB.times = data.times; DB.today = data.today; DB.postsWaiting = data.postsWaiting || 0;
   if (data.holidays && Object.keys(data.holidays).length) {   // 공휴일 API 에서 받은 것으로 그 달을 바꿈 (못 받았거나 비었으면 위 기본 목록 그대로)
     Object.keys(HOL).forEach(function(k){ if (k.indexOf(data.ym + '-') === 0) delete HOL[k]; });
     Object.keys(data.holidays).forEach(function(k){ HOL[k] = data.holidays[k]; });
@@ -1170,13 +1196,14 @@ function barHTML(){
   h += '<div class="nav"><button data-act="prev" aria-label="이전 달">◀</button><button class="ym" data-act="mp" aria-expanded="'+!!mp+'" title="눌러서 달 고르기">'+t.y+'년 '+t.m+'월</button><button data-act="next" aria-label="다음 달">▶</button>'+mpHTML()+'</div>';
   h += '<div class="seg" role="group" aria-label="보기"><button data-act="view" data-v="form" class="'+(view === 'form' ? 'on' : '')+'">신청서</button>'+
        '<button data-act="view" data-v="cal" class="'+(view === 'cal' ? 'on' : '')+'">현황표</button>'+
-       (admin ? '<button data-act="view" data-v="dept" class="'+(view === 'dept' ? 'on' : '')+'">부서</button>' : '')+'</div>';
+       (admin ? '<button data-act="view" data-v="dept" class="'+(view === 'dept' ? 'on' : '')+'">부서</button>' : '')+
+       '<button data-act="view" data-v="talk" class="'+(view === 'talk' ? 'on' : '')+'">소통'+(admin && DB.postsWaiting ? ' <b class="cnt">'+DB.postsWaiting+'</b>' : '')+'</button></div>';
   h += '<div class="grow"></div>';
   if (admin) {
     var pc = mo.rows.filter(function(r){ return r.pend; }).length + mo.ops.filter(function(o){ return o.pend; }).length;
     if (pc) h += '<button class="pend" data-act="pend">대기 '+pc+'건</button>';
   }
-  if (view !== 'dept') h += '<button class="btn" data-act="print">인쇄</button>';
+  if (view !== 'dept' && view !== 'talk') h += '<button class="btn" data-act="print">인쇄</button>';
   if (admin) h += '<button class="btn '+(mo.confirmed ? 'done' : 'primary')+'" data-act="confirm">'+(mo.confirmed ? '✓ '+t.m+'월 확정됨' : t.m+'월 확정')+'</button>';
   else if (mo.confirmed) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 확정됨 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
   else if (!periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 신청 기간이 아니에요 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
@@ -1220,11 +1247,75 @@ function phoneWeekHTML(){
   return calHTML('screen', [i, i + 1]).replace('<div class="cal">', h + '<div class="cal">');
 }
 
+/* ---------------- 소통: 사용법 + 건의·문의 (쓴 부서와 관리자만 봄) ---------------- */
+var POSTS = null, postsLoading = false, DRAFT = '', RDRAFT = {};
+function loadPosts(){
+  postsLoading = true;
+  return api('GET', '/posts').then(function(d){ POSTS = d.posts; postsLoading = false; render(); },
+    function(e){ postsLoading = false; POSTS = []; if (e.login) return loggedOut(); render(); });
+}
+function whenText(t){ var d = new Date(t); return (d.getMonth()+1)+'월 '+d.getDate()+'일 '+pad(d.getHours())+':'+pad(d.getMinutes()); }
+function talkHTML(){
+  var h = '<h1 class="title">소통</h1>';
+  h += '<details class="howto"><summary>사용법 <span>눌러서 펼치기</span></summary>'+howtoHTML()+'</details>';
+  h += '<h2 class="talk-h">건의·문의</h2>';
+  if (!admin) {
+    h += '<p class="talk-note"><b>'+esc(DB.me)+'</b> 이름으로 보내요. 우리 부서와 관리자만 볼 수 있어요.</p>'+
+         '<textarea class="talk-in" data-key="postBody" id="postBody" rows="3" maxlength="2000" placeholder="불편한 점, 바라는 점, 궁금한 점을 적어 주세요.">'+esc(DRAFT)+'</textarea>'+
+         '<div class="talk-send"><button class="btn primary" data-act="postSend">보내기</button></div>';
+  } else h += '<p class="talk-note">모든 부서의 글이 보여요. 각 부서는 자기 부서 글과 관리자 답만 봐요.</p>';
+  if (POSTS === null) return h + '<p class="talk-none">불러오는 중…</p>';
+  if (!POSTS.length) return h + '<p class="talk-none">아직 글이 없어요.</p>';
+  POSTS.forEach(function(p){
+    var d = deptOf(p.dept);
+    h += '<article class="post">'+
+      '<div class="post-h">'+(admin ? '<span class="mchip '+(d ? CLS[d.ci % CLS.length] : 'c8')+'">'+esc(p.dept)+'</span>' : '')+
+        '<span class="post-at">'+whenText(p.at)+'</span>'+
+        '<span class="post-st'+(p.reply ? ' done' : '')+'">'+(p.reply ? '답변 완료' : '답변 기다리는 중')+'</span>'+
+        '<button class="link" data-act="postDel" data-id="'+p.id+'">지우기</button></div>'+
+      '<div class="post-b">'+esc(p.body)+'</div>';
+    if (admin) {
+      var rv = RDRAFT[p.id] != null ? RDRAFT[p.id] : p.reply;
+      h += '<div class="post-r admin"><textarea class="talk-in" data-key="rp:'+p.id+'" data-rp="'+p.id+'" rows="2" placeholder="답을 적어 주세요">'+esc(rv)+'</textarea>'+
+           '<button class="btn" data-act="postReply" data-id="'+p.id+'">'+(p.reply ? '답 고치기' : '답하기')+'</button></div>';
+    } else if (p.reply) h += '<div class="post-r"><b>관리자 답</b> <span class="post-at">'+whenText(p.repliedAt)+'</span><div>'+esc(p.reply)+'</div></div>';
+    h += '</article>';
+  });
+  return h;
+}
+/* 적는 중인 글은 다시 그려도 남게 */
+document.getElementById('main').addEventListener('input', function(e){
+  if (e.target.id === 'postBody') DRAFT = e.target.value;
+  if (e.target.dataset && e.target.dataset.rp) RDRAFT[e.target.dataset.rp] = e.target.value;
+});
+function howtoHTML(){
+  var h = '<div class="howto-b">'+
+  '<h3>처음 들어올 때</h3><p>첫 화면에서 우리 부서를 누르고, 비밀번호가 있으면 한 번 넣어요. 그 기기에서는 다시 묻지 않아요. 다른 부서로 바꾸려면 위쪽 <b>바꾸기</b>.</p>'+
+  '<h3>신청서 적기</h3><ol>'+
+  '<li>맨 아래 빈 줄의 <b>프로그램명</b>을 적으면 줄이 생겨요.</li>'+
+  '<li><b>이용날짜</b> 칸을 누르면 달력이 펼쳐져요. 요일(월~금)을 누르면 <b>매주</b>, 날짜를 누르면 <b>그날만</b> 켜고 꺼져요. 공휴일은 저절로 빠져요.</li>'+
+  '<li><b>이용시간</b> 칸을 누르면 시간 고르는 칸이 펼쳐져요. 자주 쓰는 시간·시작/끝 버튼을 누르거나 <i>1330 1500</i>, <i>1시반~3시</i> 처럼 적어도 돼요.</li>'+
+  '<li>아래 막대에는 고른 날 다른 부서가 쓰는 시간이 보여요. 파란 네모를 끌면 시간이 바뀌고, 날짜 줄의 네모를 끌면 <b>그날만</b> 다른 시간·날짜로 옮겨져요. 휴대폰·태블릿은 실수로 바뀌지 않게 <b>🔒 잠김</b>으로 시작해요.</li>'+
+  '<li><b>기타</b>에 적은 메모는 현황표에 <i>*메모</i>로 나와요. <b>겹치면 양보</b>를 켜면 다른 일정과 겹치는 시간만큼 저절로 줄어들어요.</li>'+
+  '<li>줄을 없애려면 줄 끝 <b>지우기</b>.</li></ol>'+
+  '<h3>현황표</h3><p>우리 부서 칸을 눌러 글자를 고치면 <b>그날만</b> 바뀌어요. 칸에 마우스를 올리면 나오는 <b>×</b>는 그날만 빼기, 빈 곳을 누르면 그날 하루짜리 일정을 적어요. '+
+  '빨간 테두리는 다른 일정과 <b>겹침</b>이에요. 겹친 부서 이름에 마우스를 올리면 담당자가 보여요. 담당자끼리 시간을 맞춰 주세요.</p>'+
+  '<h3>신청 기간과 확정</h3><p>신청 기간이 아니거나 관리자가 확정한 달에 고치면 바로 바뀌지 않고 점선의 <b>승인 대기</b>가 돼요. 관리자가 승인하면 반영돼요.</p>'+
+  '<h3>인쇄 · 휴대폰</h3><p><b>인쇄</b>를 누르면 보고 있는 신청서나 현황표가 A4 한 장으로 나와요. 휴대폰에서는 현황표가 한 주씩 나오고 ◀ ▶ 로 넘겨요. 크롬의 <b>설치</b>나 <b>홈 화면에 추가</b>로 앱처럼 쓸 수 있어요.</p>';
+  if (admin) h += '<h3>관리자</h3><ul>'+
+    '<li><b>부서</b> 탭: 부서 이름·담당자·비밀번호. 비밀번호를 바꾸거나 없애면 그 부서 기기는 다시 들어와야 해요.</li>'+
+    '<li>신청서 위 <b>신청 기간</b>: 기간 밖에 부서가 고치면 승인 대기. 그 아래에 <b>아직 안 적은 부서</b>.</li>'+
+    '<li><b>N월 확정</b>을 누르면 그 뒤 부서가 고친 것은 승인 대기. 위쪽 <b>대기 N건</b>을 눌러 승인·반려.</li>'+
+    '<li>관리자가 고친 것은 확정·기간과 상관없이 바로 반영. <b>N월 전부 지우기</b>는 그 달만.</li>'+
+    '<li><b>소통</b> 탭 숫자 = 아직 답하지 않은 글.</li></ul>';
+  return h + '</div>';
+}
+
 function render(){
   dCache = {}; ORIG = {};
   var ae = document.activeElement, fk = ae && ae.dataset ? (ae.dataset.key || ae.dataset.dk) : null;
   /* 적는 중인 칸: 아직 저장 안 된 글자와 커서 위치를 다시 그린 뒤에도 그대로 */
-  var typing = ae && ae.tagName === 'INPUT' && ae.type === 'text' || ae && ae.tagName === 'INPUT' && !ae.type;
+  var typing = ae && ae.tagName === 'INPUT' && ae.type === 'text' || ae && ae.tagName === 'INPUT' && !ae.type || ae && ae.tagName === 'TEXTAREA';
   var keep = typing ? {v:ae.value, dirty: ae.value !== ae.defaultValue, a:ae.selectionStart, b:ae.selectionEnd} : null;
   if (fk && remap && fk.indexOf(remap.from) === 0) fk = remap.to + fk.slice(remap.from.length);
   remap = null;
@@ -1234,6 +1325,7 @@ function render(){
   if (!admin && !DB.me) { cls += ' chooser'; html = chooserHTML(); }
   else if (view === 'form') html = formHTML('screen');
   else if (view === 'dept') html = deptHTML();
+  else if (view === 'talk') { html = talkHTML(); if (POSTS === null && !postsLoading) loadPosts(); }
   else if (isPhone()) { cls += ' phone'; html = phoneWeekHTML(); }
   else html = calHTML('screen');
   main.innerHTML = '<section class="'+cls+'" id="sheet" data-view="'+(!admin && !DB.me ? 'choose' : view)+'">'+html+'</section>';
@@ -1241,7 +1333,7 @@ function render(){
     var q = window.CSS && CSS.escape ? CSS.escape(fk) : fk;
     var el = document.querySelector('[data-key="'+q+'"],[data-dk="'+q+'"]');
     if (el) el.focus();
-    if (el && keep && el.tagName === 'INPUT') {
+    if (el && keep && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
       if (keep.dirty) el.value = keep.v;
       try { el.setSelectionRange(keep.a, keep.b); } catch(e) {}
     }
@@ -1546,7 +1638,18 @@ document.addEventListener('click', function(e){
       phoneWeek[cur] = pwI; return render();
     case 'mpY': mp.y += +b.dataset.v; return render();
     case 'mpGo': return goMonth(b.dataset.v);
-    case 'view': view = b.dataset.v; return commit();
+    case 'view': view = b.dataset.v; if (view === 'talk') POSTS = null; return commit();
+    case 'postSend':
+      var pt = (DRAFT || '').trim(); if (!pt) return;
+      b.disabled = true;
+      return api('POST', '/posts', {body: pt}).then(function(d){ DRAFT = ''; POSTS = d.posts; render(); }, function(e){ b.disabled = false; if (e.login) return loggedOut(); ask({text: '보내지 못했어요. ' + e.message, okLabel:'확인', onOk:function(){}}); });
+    case 'postReply':
+      var rid2 = b.dataset.id, rt = RDRAFT[rid2] != null ? RDRAFT[rid2] : (POSTS.find(function(x){ return x.id === rid2; }) || {}).reply;
+      return api('PUT', '/posts/' + rid2, {reply: rt || ''}).then(function(d){ delete RDRAFT[rid2]; POSTS = d.posts; loadMonth(cur).then(render, render); }, function(e){ if (e.login) return loggedOut(); ask({text: '저장하지 못했어요. ' + e.message, okLabel:'확인', onOk:function(){}}); });
+    case 'postDel':
+      var did = b.dataset.id;
+      return ask({text: '이 글을 지울까요?', okLabel:'지우기', danger:true, at:b,
+        onOk:function(){ api('DELETE', '/posts/' + did).then(function(d){ POSTS = d.posts; if (admin) loadMonth(cur).then(render, render); else render(); }, function(e){ ask({text: '지우지 못했어요. ' + e.message, okLabel:'확인', onOk:function(){}}); }); }});
     case 'print': preparePrint(); return setTimeout(function(){ window.print(); }, 60);
     case 'pend': return goPending();
     case 'hideNotice': mo.imported = null; return commit();

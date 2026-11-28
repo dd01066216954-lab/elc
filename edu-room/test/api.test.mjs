@@ -257,6 +257,32 @@ test('신청서 줄을 지우면 그날만 옮긴 칸·이날 빼기도 같이 �
   await call('/ops/zb', { method: 'DELETE', as: 'admin' });
 });
 
+test('소통: 부서는 자기 부서 글만, 관리자는 전부 보고 답함', async () => {
+  T.ja = (await call('/login', { method: 'POST', body: { dept: '자립지원' } })).data.token;
+  T.bs = (await call('/login', { method: 'POST', body: { dept: '방과후활동' } })).data.token;
+  assert.equal((await call('/posts')).status, 401); // 들어오지 않으면 못 봄
+  assert.equal((await call('/posts', { method: 'POST', body: { body: '   ' }, as: 'ja' })).status, 400);
+  let r = await call('/posts', { method: 'POST', body: { body: '프로젝터가 안 켜져요' }, as: 'ja' });
+  assert.equal(r.status, 200); assert.equal(r.data.posts[0].dept, '자립지원');
+  await call('/posts', { method: 'POST', body: { body: '반납 시간 문의' }, as: 'bs' });
+  assert.deepEqual((await call('/posts', { as: 'ja' })).data.posts.map((p) => p.body), ['프로젝터가 안 켜져요']);
+  assert.deepEqual((await call('/posts', { as: 'bs' })).data.posts.map((p) => p.body), ['반납 시간 문의']);
+  const all = (await call('/posts', { as: 'admin' })).data.posts;
+  assert.equal(all.length, 2);
+  assert.equal((await month()).postsWaiting, 2);
+  const jid = all.find((p) => p.dept === '자립지원').id, bid = all.find((p) => p.dept === '방과후활동').id;
+  // 답은 관리자만, 지우기는 자기 부서 글과 관리자만
+  assert.equal((await call('/posts/' + jid, { method: 'PUT', body: { reply: '고쳤어요' }, as: 'bs' })).status, 403);
+  assert.equal((await call('/posts/' + jid, { method: 'PUT', body: { reply: '고쳤어요' }, as: 'admin' })).status, 200);
+  assert.equal((await call('/posts', { as: 'ja' })).data.posts[0].reply, '고쳤어요');
+  assert.equal((await month()).postsWaiting, 1);
+  assert.equal((await call('/posts', { method: 'POST', body: { body: '관리자 글' }, as: 'admin' })).status, 403);
+  assert.equal((await call('/posts/' + bid, { method: 'DELETE', as: 'ja' })).status, 403);
+  assert.equal((await call('/posts/' + bid, { method: 'DELETE', as: 'bs' })).status, 200);
+  assert.equal((await call('/posts/' + jid, { method: 'DELETE', as: 'admin' })).status, 200);
+  assert.equal((await call('/posts', { as: 'admin' })).data.posts.length, 0);
+});
+
 test('부서 더하기·빼기, 이상한 값은 막는다', async () => {
   await call('/depts', { method: 'PUT', body: { action: 'add', name: '새부서' }, as: 'admin' });
   assert.deepEqual((await month()).depts.at(-1), { name: '새부서', ci: 0, hasPin: false, manager: '' });

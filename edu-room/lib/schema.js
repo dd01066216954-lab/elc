@@ -33,6 +33,11 @@ const TABLES = [
   'CREATE TABLE IF NOT EXISTS holiday_fetches (ym TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL)',
   // 비밀번호 틀린 횟수 (5번 틀리면 5분 막기)
   'CREATE TABLE IF NOT EXISTS login_fails (key TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
+  // 소통: 부서가 쓴 건의·문의와 관리자 답. 쓴 부서와 관리자만 본다
+  `CREATE TABLE IF NOT EXISTS posts (
+    id TEXT PRIMARY KEY, room TEXT NOT NULL, dept TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL,
+    reply TEXT, replied_at INTEGER)`,
+  'CREATE INDEX IF NOT EXISTS posts_room ON posts (room, created_at)',
 ];
 
 const RULES = '1. 이용시간을 지킵니다.\n2. 시설과 물건을 소중히 다루고 깨끗이 사용합니다.\n3. 사용 후에는 전원 스위치를 확인하고 소독 및 정리를 합니다.';
