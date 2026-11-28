@@ -326,11 +326,7 @@ table.mng{width:100%;max-width:640px;margin:0 auto;border-collapse:collapse;bord
 .nw{white-space:nowrap}
 /* 소통 */
 .seg .cnt{display:inline-block;min-width:18px;height:18px;line-height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11.5px;margin-left:2px}
-.howto{border:1px solid #D4D7DC;border-radius:10px;background:#F7F8FA;margin-bottom:22px}
-.howto summary{cursor:pointer;padding:12px 16px;font-size:16px;font-weight:700}
-.howto summary span{font-size:12.5px;font-weight:500;color:var(--muted);margin-left:6px}
-.howto[open] summary span{display:none}
-.howto-b{padding:0 18px 14px;font-size:14px;line-height:1.7}
+.howto-b{max-width:760px;margin:0 auto;font-size:14.5px;line-height:1.75}
 .howto-b h3{font-size:15px;margin:14px 0 4px}
 .howto-b ol,.howto-b ul{margin:0;padding-left:20px}
 .howto-b p{margin:0}
@@ -1197,13 +1193,14 @@ function barHTML(){
   h += '<div class="seg" role="group" aria-label="보기"><button data-act="view" data-v="form" class="'+(view === 'form' ? 'on' : '')+'">신청서</button>'+
        '<button data-act="view" data-v="cal" class="'+(view === 'cal' ? 'on' : '')+'">현황표</button>'+
        (admin ? '<button data-act="view" data-v="dept" class="'+(view === 'dept' ? 'on' : '')+'">부서</button>' : '')+
-       '<button data-act="view" data-v="talk" class="'+(view === 'talk' ? 'on' : '')+'">소통'+(admin && DB.postsWaiting ? ' <b class="cnt">'+DB.postsWaiting+'</b>' : '')+'</button></div>';
+       '<button data-act="view" data-v="help" class="'+(view === 'help' ? 'on' : '')+'">사용법</button>'+
+       '<button data-act="view" data-v="talk" class="'+(view === 'talk' ? 'on' : '')+'">문의'+(admin && DB.postsWaiting ? ' <b class="cnt">'+DB.postsWaiting+'</b>' : '')+'</button></div>';
   h += '<div class="grow"></div>';
   if (admin) {
     var pc = mo.rows.filter(function(r){ return r.pend; }).length + mo.ops.filter(function(o){ return o.pend; }).length;
     if (pc) h += '<button class="pend" data-act="pend">대기 '+pc+'건</button>';
   }
-  if (view !== 'dept' && view !== 'talk') h += '<button class="btn" data-act="print">인쇄</button>';
+  if (view === 'form' || view === 'cal') h += '<button class="btn" data-act="print">인쇄</button>';
   if (admin) h += '<button class="btn '+(mo.confirmed ? 'done' : 'primary')+'" data-act="confirm">'+(mo.confirmed ? '✓ '+t.m+'월 확정됨' : t.m+'월 확정')+'</button>';
   else if (mo.confirmed) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 확정됨 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
   else if (!periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 신청 기간이 아니에요 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
@@ -1247,7 +1244,7 @@ function phoneWeekHTML(){
   return calHTML('screen', [i, i + 1]).replace('<div class="cal">', h + '<div class="cal">');
 }
 
-/* ---------------- 소통: 사용법 + 건의·문의 (쓴 부서와 관리자만 봄) ---------------- */
+/* ---------------- 사용법 탭, 문의 탭 (문의는 쓴 부서와 관리자만 봄) ---------------- */
 var POSTS = null, postsLoading = false, DRAFT = '', RDRAFT = {};
 function loadPosts(){
   postsLoading = true;
@@ -1256,9 +1253,7 @@ function loadPosts(){
 }
 function whenText(t){ var d = new Date(t); return (d.getMonth()+1)+'월 '+d.getDate()+'일 '+pad(d.getHours())+':'+pad(d.getMinutes()); }
 function talkHTML(){
-  var h = '<h1 class="title">소통</h1>';
-  h += '<details class="howto"><summary>사용법 <span>눌러서 펼치기</span></summary>'+howtoHTML()+'</details>';
-  h += '<h2 class="talk-h">건의·문의</h2>';
+  var h = '<h1 class="title">문의</h1>';
   if (!admin) {
     h += '<p class="talk-note"><b>'+esc(DB.me)+'</b> 이름으로 보내요. 우리 부서와 관리자만 볼 수 있어요.</p>'+
          '<textarea class="talk-in" data-key="postBody" id="postBody" rows="3" maxlength="2000" placeholder="불편한 점, 바라는 점, 궁금한 점을 적어 주세요.">'+esc(DRAFT)+'</textarea>'+
@@ -1307,7 +1302,7 @@ function howtoHTML(){
     '<li>신청서 위 <b>신청 기간</b>: 기간 밖에 부서가 고치면 승인 대기. 그 아래에 <b>아직 안 적은 부서</b>.</li>'+
     '<li><b>N월 확정</b>을 누르면 그 뒤 부서가 고친 것은 승인 대기. 위쪽 <b>대기 N건</b>을 눌러 승인·반려.</li>'+
     '<li>관리자가 고친 것은 확정·기간과 상관없이 바로 반영. <b>N월 전부 지우기</b>는 그 달만.</li>'+
-    '<li><b>소통</b> 탭 숫자 = 아직 답하지 않은 글.</li></ul>';
+    '<li><b>문의</b> 탭 숫자 = 아직 답하지 않은 글.</li></ul>';
   return h + '</div>';
 }
 
@@ -1325,6 +1320,7 @@ function render(){
   if (!admin && !DB.me) { cls += ' chooser'; html = chooserHTML(); }
   else if (view === 'form') html = formHTML('screen');
   else if (view === 'dept') html = deptHTML();
+  else if (view === 'help') html = '<h1 class="title">사용법</h1>' + howtoHTML();
   else if (view === 'talk') { html = talkHTML(); if (POSTS === null && !postsLoading) loadPosts(); }
   else if (isPhone()) { cls += ' phone'; html = phoneWeekHTML(); }
   else html = calHTML('screen');
