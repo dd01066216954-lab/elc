@@ -5,6 +5,18 @@
 export const ROOM = '4f-edu';
 
 const TABLES = [
+  `CREATE TABLE IF NOT EXISTS edu_blocks (
+    id TEXT PRIMARY KEY,room TEXT,ym TEXT,d INTEGER,start INTEGER,finish INTEGER,reason TEXT)`,
+  'CREATE INDEX IF NOT EXISTS edu_blocks_month ON edu_blocks(room,ym,d)',
+  `CREATE TABLE IF NOT EXISTS edu_agreements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,ym TEXT,pair TEXT,dept1 TEXT,dept2 TEXT,
+    actor TEXT,state TEXT,note TEXT,at INTEGER)`,
+  'CREATE INDEX IF NOT EXISTS edu_agreements_month ON edu_agreements(room,ym,id)',
+  `CREATE TABLE IF NOT EXISTS edu_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,ym TEXT,actor TEXT,summary TEXT,at INTEGER,
+    snapshot TEXT NOT NULL,valid INTEGER NOT NULL CHECK(valid=1))`,
+  'CREATE INDEX IF NOT EXISTS edu_versions_month ON edu_versions(room,ym,id)',
+
   `CREATE TABLE IF NOT EXISTS room_progress (
     room TEXT, ym TEXT, dept TEXT, done INTEGER NOT NULL, PRIMARY KEY(room,ym,dept))`,
   `CREATE TABLE IF NOT EXISTS room_feedback (
