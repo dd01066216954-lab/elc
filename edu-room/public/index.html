@@ -204,6 +204,7 @@ main{padding:24px 16px 48px}
 .rules .rb{padding:10px 14px;line-height:1.7;white-space:pre-line;font-size:14px}
 /* 신청 기간 */
 .period{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:-4px 0 14px;font-size:14px}
+.period-pair{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .period b{font-weight:700}
 .period input{height:34px;border:1px solid #B9BEC6;border-radius:6px;padding:0 8px;font-size:14px;font-family:inherit}
 .period .pstate{font-size:13px;color:var(--muted)}
@@ -455,6 +456,10 @@ function api(method, path, body){
       });
     }, function(){ throw new Error('인터넷 연결을 확인해 주세요.'); });
 }
+function syncClock(data){
+  if (data.serverNow) DB.offset = data.serverNow - Date.now();
+  return JSON.stringify(data, function(k,v){ return k === 'serverNow' ? undefined : v; });
+}
 function setMonth(data){
   DB.depts = data.depts; DB.rules = data.rules; DB.adminSet = data.adminSet; DB.times = data.times; DB.today = data.today; DB.postsWaiting = data.postsWaiting || 0;
   if (data.holidays && Object.keys(data.holidays).length) {   // 공휴일 API 에서 받은 것으로 그 달을 바꿈 (못 받았거나 비었으면 위 기본 목록 그대로)
@@ -466,20 +471,20 @@ function setMonth(data){
   if (DB.me && !deptOf(DB.me)) { DB.me = null; savePrefs(); }
   if (data.ym === cur) markSynced();
 }
-function loadMonth(k){ return api('GET', '/month?ym=' + k).then(function(d){ lastSig = JSON.stringify(d); setMonth(d); }); }
+function loadMonth(k){ return api('GET', '/month?ym=' + k).then(function(d){ lastSig = syncClock(d); setMonth(d); }); }
 /* 여러 사람이 동시에: 1분마다, 그리고 창으로 돌아올 때 그 달을 다시 불러온다.
    적는 중(입력 칸·현황표 칸), 달력·시간 고르기, 노란 줄, 저장 중일 때는 건드리지 않는다. */
 var lastSig = '';
 function idle(){
   var ae = document.activeElement;
-  if (pending || !document.getElementById('ask').hidden || openPick || openTime || document.querySelector('.newblk')) return false;
+  if ((admin && view === 'form' && M() && M().draftPeriod) || pending || !document.getElementById('ask').hidden || openPick || openTime || document.querySelector('.newblk')) return false;
   return !(ae && ae !== document.body && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)));
 }
 function refresh(){
   if (!M() || document.hidden || !idle()) return;
   var k = cur;
   api('GET', '/month?ym=' + k).then(function(d){
-    var sig = JSON.stringify(d);
+    var sig = syncClock(d);
     if (k !== cur || !idle() || sig === lastSig) return;
     lastSig = sig; setMonth(d); render();
   }, function(){});
@@ -642,13 +647,18 @@ function deptRank(name){ var i = DB.depts.findIndex(function(x){ return x.name =
 function canEdit(dept){ return admin || (DB.me && dept === DB.me); }
 function needsApproval(){ return !admin && (M().confirmed || !periodOpen()); }
 /* 기간 미설정·기간 밖은 신규 접수 중단, 기존 신청 변경은 승인 대기 */
-function todayStr(){ if (DB.today) return DB.today; var n = new Date(); return n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate()); }
+function kstMinute(){ return new Date(Date.now() + (DB.offset || 0) + 9*3600000).toISOString().slice(0,16); }
+function todayStr(){ return kstMinute().slice(0,10); }
 function periodOpen(){
-  var p = M().period, t = todayStr();
-  return !!(p && p.from && p.to && p.from <= t && t <= p.to);
+  var p = M().period, now = kstMinute();
+  return !!(p && p.from && p.to && now >= p.from+'T'+(p.fromTime || '00:00') &&
+    (p.toTime ? now < p.to+'T'+p.toTime : now.slice(0,10) <= p.to));
 }
-function canApply(){ return admin || periodOpen();
-}
+function canApply(){ return admin || periodOpen(); }
+var displayedOpen;
+setInterval(function(){
+  if (M() && !document.hidden && displayedOpen !== periodOpen() && idle()) render();
+}, 1000);
 function dayText(s){
   if (!s) return '';
   var a = s.split('-'), dt = new Date(+a[0], +a[1]-1, +a[2]);
@@ -659,34 +669,55 @@ function periodHTML(scr){
   if (scr && admin) {
     var st = !p || !p.from || !p.to ? '<span class="pstate">시작일과 마감일을 모두 정해야 신규 신청을 받아요</span>'
            : periodOpen() ? '<span class="pstate open">지금 신청 받는 중</span>'
-           : '<span class="pstate shut">'+(p.from && todayStr() < p.from ? '아직 신청 기간 전' : '신청 기간 끝남')+' · 신규 신청 불가 · 변경은 승인 대기</span>';
+           : '<span class="pstate shut">'+(p.from && kstMinute() < p.from+'T'+(p.fromTime || '00:00') ? '아직 신청 기간 전' : '신청 기간 끝남')+' · 신규 신청 불가 · 변경은 승인 대기</span>';
     var wrote = {}; M().rows.forEach(function(r){ wrote[r.dept] = true; });
     var miss = DB.depts.filter(function(d){ return !wrote[d.name]; });
     var missH = '<div class="period missing"><b>아직 안 적은 부서</b>'+(miss.length
       ? miss.map(function(d){ return '<span class="mchip '+CLS[d.ci % CLS.length]+'">'+esc(d.name)+'</span>'; }).join('')
       : '<span class="pstate open">모든 부서가 적었어요</span>')+'</div>';
-    return '<div class="period"><b>'+t.m+'월 신청 기간</b>'+
-      '<input type="date" data-pk="from" value="'+esc(p && p.from || '')+'" aria-label="신청 시작일"> ~ '+
-      '<input type="date" data-pk="to" value="'+esc(p && p.to || '')+'" aria-label="신청 마감일">'+st+'</div>' + missH;
+    var a = M().draftPeriod || p || {};
+    function pair(key,label,time){
+      return '<div class="period-pair"><b>'+label+'</b><input type="date" data-pk="'+key+'" value="'+esc(a[key] || '')+'" aria-label="신청 '+label+'일">'+
+        '<input type="time" step="60" data-pk="'+key+'Time" value="'+esc(a[key+'Time'] || time)+'" aria-label="신청 '+label+' 시간"></div>';
+    }
+    return '<div class="period"><b>'+t.m+'월 신청 기간 (한국 시간)</b>'+
+      pair('from','시작','09:00')+pair('to','마감','18:00')+
+      (p && !p.toTime ? '<span class="pstate">현재 날짜만 적용 중 · 저장하면 입력한 시간으로 변경돼요.</span>' : '')+
+      '<button class="btn primary" data-act="savePeriod">기간 저장</button>'+
+      '<span class="pstate" id="periodStatus">'+(M().draftPeriod ? '저장 전' : st)+'</span></div>' + missH;
   }
   if (!p && !scr) return '';
   if (!p) return '<div class="period"><b>'+t.m+'월 신청 기간 미정</b><span class="pstate shut">신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span></div>';
-  var when = (p.from ? dayText(p.from) : '') + ' ~ ' + (p.to ? dayText(p.to) : '');
+  var when = (p.from ? dayText(p.from)+' '+(p.fromTime || '00:00') : '미정') + ' ~ ' + (p.to ? dayText(p.to)+' '+(p.toTime || '하루 종료 시') : '미정')+' (한국 시간)';
   if (!scr) return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+'</div>';
   return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+
     (periodOpen() ? '<span class="pstate open">지금 신청 받는 중</span>'
                   : '<span class="pstate shut">신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span>')+'</div>';
 }
-function changePeriod(el){
-  var mo = M(), p = {from: mo.period && mo.period.from || '', to: mo.period && mo.period.to || ''};
-  p[el.dataset.pk] = el.value || '';
-  if (p.from && p.to && p.from > p.to) {
-    if (el.dataset.pk === 'from') p.to = p.from; else p.from = p.to;
+function changePeriod(){
+  if (!admin) return;
+  var draft = {};
+  document.querySelectorAll('[data-pk]').forEach(function(input){ draft[input.dataset.pk] = input.value; });
+  M().draftPeriod = draft;
+  document.getElementById('periodStatus').textContent = '저장 전';
+}
+function savePeriod(){
+  if (!admin) return;
+  changePeriod();
+  var mo = M(), p = mo.draftPeriod, k = cur;
+  var status = document.getElementById('periodStatus');
+  if (!!p.from !== !!p.to) { status.textContent = '시작일과 마감일을 모두 입력하거나 모두 비워 주세요.'; return; }
+  if (p.from && (!p.fromTime || !p.toTime || p.from+'T'+p.fromTime >= p.to+'T'+p.toTime)) {
+    status.textContent = '시작과 마감 시간을 입력하고 마감을 시작보다 늦게 정해 주세요.'; return;
   }
-  mo.period = p.from || p.to ? p : null;
-  var k = cur;
-  send(function(){ return api('POST', '/month/period', {ym:k, from:p.from, to:p.to}); });
-  commit();
+  var data = p.from ? p : {from:'',to:''};
+  status.textContent = '저장 중…';
+  send(function(){ return api('POST','/month/period',Object.assign({ym:k},data)); },function(){
+    mo.period = p.from ? p : null;
+    if (mo.draftPeriod === p) delete mo.draftPeriod;
+    lastSig = '';
+    if (k === cur) render();
+  });
 }
 
 /* ---------------- 하루치 일정 모으기 ---------------- */
@@ -1297,11 +1328,11 @@ function howtoHTML(){
   '<li>줄을 없애려면 줄 끝 <b>지우기</b>.</li></ol>'+
   '<h3>현황표</h3><p>우리 부서 칸을 눌러 글자를 고치면 <b>그날만</b> 바뀌어요. 칸에 마우스를 올리면 나오는 <b>×</b>는 그날만 빼기, 빈 곳을 누르면 그날 하루짜리 일정을 적어요. '+
   '빨간 테두리는 다른 일정과 <b>겹침</b>이에요. 겹친 부서 이름에 마우스를 올리면 담당자가 보여요. 담당자끼리 시간을 맞춰 주세요.</p>'+
-  '<h3>신청 기간과 확정</h3><p>신규 신청은 시작일부터 마감일까지만 가능해요. 기간 미정·기간 밖이거나 관리자가 확정한 달에 기존 신청을 수정·삭제하면 바로 바뀌지 않고 점선의 <b>승인 대기</b>가 돼요. 관리자가 승인하면 반영돼요.</p>'+
+  '<h3>신청 기간과 확정</h3><p>신규 신청은 한국 시간으로 시작 시각부터 마감 시각 직전까지 가능해요. 기간 미정·기간 밖이거나 관리자가 확정한 달에 기존 신청을 수정·삭제하면 바로 바뀌지 않고 점선의 <b>승인 대기</b>가 돼요. 관리자가 승인하면 반영돼요.</p>'+
   '<h3>인쇄 · 휴대폰</h3><p><b>인쇄</b>를 누르면 보고 있는 신청서나 현황표가 A4 한 장으로 나와요. 휴대폰에서는 현황표가 한 주씩 나오고 ◀ ▶ 로 넘겨요. 크롬의 <b>설치</b>나 <b>홈 화면에 추가</b>로 앱처럼 쓸 수 있어요.</p>';
   if (admin) h += '<h3>관리자</h3><ul>'+
     '<li><b>부서</b> 탭: 부서 이름·담당자·비밀번호. 비밀번호를 바꾸거나 없애면 그 부서 기기는 다시 들어와야 해요.</li>'+
-    '<li>신청서 위 <b>신청 기간</b>: 기간 밖에 부서가 고치면 승인 대기. 그 아래에 <b>아직 안 적은 부서</b>.</li>'+
+    '<li>신청서 위에서 날짜와 시간을 정한 뒤 <b>기간 저장</b>을 누르세요. 두 날짜를 모두 비우고 저장하면 접수가 중단돼요. 기간 밖에 부서가 고치면 승인 대기. 그 아래에 <b>아직 안 적은 부서</b>.</li>'+
     '<li><b>N월 확정</b>을 누르면 그 뒤 부서가 고친 것은 승인 대기. 위쪽 <b>대기 N건</b>을 눌러 승인·반려.</li>'+
     '<li>관리자가 고친 것은 확정·기간과 상관없이 바로 반영. <b>N월 전부 지우기</b>는 그 달만.</li>'+
     '<li><b>문의</b> 탭 숫자 = 아직 답하지 않은 글.</li></ul>';
@@ -1309,6 +1340,7 @@ function howtoHTML(){
 }
 
 function render(){
+  displayedOpen = M() && periodOpen();
   dCache = {}; ORIG = {};
   var ae = document.activeElement, fk = ae && ae.dataset ? (ae.dataset.key || ae.dataset.dk) : null;
   /* 적는 중인 칸: 아직 저장 안 된 글자와 커서 위치를 다시 그린 뒤에도 그대로 */
@@ -1531,7 +1563,7 @@ function rowFor(rid, create){
 mainEl.addEventListener('change', function(e){
   var el = e.target; if (el.tagName !== 'INPUT') return;
   if (el.dataset.dk) return changeDept(el);
-  if (el.dataset.pk) return changePeriod(el);
+  if (el.dataset.pk) return changePeriod();
   var parts = el.dataset.key.split(':'), f = el.dataset.f, v = el.type === 'checkbox' ? el.checked : el.value.trim();
   if (parts[0] === 'b') {
     if (!v) return;
@@ -1595,6 +1627,7 @@ document.addEventListener('click', function(e){
   if (!b) return;
   var act = b.dataset.act, mo = M(), m = ym().m;
   switch (act) {
+    case 'savePeriod': return savePeriod();
     case 'pick': if (pickJustOpened) { pickJustOpened = false; return; } openPick = openPick === b.dataset.row ? null : b.dataset.row; return render();
     case 'pkWd': case 'pkDay': return pickAction(b);
     case 'pkClose': openPick = null; return render();
