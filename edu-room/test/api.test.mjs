@@ -88,6 +88,7 @@ test('들어가기: 처음 관리자 비밀번호 정하기, 부서 토큰, 토�
 });
 
 test('부서는 자기 부서 것만 (API 로 직접 보내도 403)', async () => {
+  await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: kstToday(), to: kstToday() }, as: 'admin' });
   assert.equal((await call('/rows', { method: 'POST', body: { ym: '2026-10', row: row('j1', '주간활동') }, as: 'ju' })).status, 200);
   assert.equal((await call('/rows', { method: 'POST', body: { ym: '2026-10', row: row('j2', '활동지원') }, as: 'ju' })).status, 403);
   // 자립지원 줄(seed0)을 주간활동이 고치거나 지우거나, 자기 줄을 다른 부서로 바꾸기
@@ -166,26 +167,45 @@ test('확정된 달: 부서 변경은 서버가 승인 대기로, 관리자는 �
   await call('/ops/o4', { method: 'DELETE', as: 'admin' });
 });
 
-test('신청 기간 밖이면 승인 대기, 안이면 바로 (한국 날짜 기준)', async () => {
+test('신청 기간 밖이면 신규 차단, 안이면 바로 (한국 날짜 기준)', async () => {
   const t = kstToday();
   await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: addDays(t, -10), to: addDays(t, -1) }, as: 'admin' });
   let r = await call('/rows', { method: 'POST', body: { ym: '2026-10', row: row('p1', '주간활동') }, as: 'ju' });
-  assert.equal(r.data.fixed, true);
+  assert.equal(r.status, 403);
   await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: addDays(t, 1), to: '' }, as: 'admin' });
   r = await call('/rows', { method: 'POST', body: { ym: '2026-10', row: row('p2', '주간활동') }, as: 'ju' });
-  assert.equal(r.data.fixed, true); // 아직 기간 전
+  assert.equal(r.status, 403); // 아직 기간 전
   await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: t, to: t }, as: 'admin' });
   r = await call('/rows', { method: 'POST', body: { ym: '2026-10', row: row('p3', '주간활동') }, as: 'ju' });
   assert.equal(r.data.fixed, false);
   const data = await month();
-  assert.deepEqual(['p1', 'p2', 'p3'].map((id) => (data.rows.find((x) => x.id === id).pend || {}).kind || null), ['new', 'new', null]);
+  assert.deepEqual(data.rows.filter(x => ['p1', 'p2', 'p3'].includes(x.id)).map(x => x.id), ['p3']);
   assert.deepEqual(data.period, { from: t, to: t });
   // 전부 지워도 신청 기간은 남는다, 이상한 날짜는 막는다
   assert.equal((await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: t, to: addDays(t, -1) }, as: 'admin' })).status, 400);
   assert.equal((await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: '10/20' }, as: 'admin' })).status, 400);
   await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: '', to: '' }, as: 'admin' });
   assert.equal((await month()).period, null);
-  for (const id of ['p1', 'p2', 'p3']) await call('/rows/' + id, { method: 'DELETE', as: 'admin' });
+  const ym = '2026-10';
+  const create = (as) => call('/rows', { method: 'POST', body: { ym, row: row('p4', '주간활동') }, as });
+  assert.equal((await create('ju')).status, 403);
+  assert.equal((await create('admin')).status, 200);
+  const add = (blk) => call('/ops', { method: 'POST', as: 'ju', body: { ym, op: {
+    id: 'px', d: 4, type: 'add', blk: { dept: '주간활동', ...blk }
+  } } });
+  assert.equal((await add({})).status, 403);
+  assert.equal((await add({rowId:'seed0'})).status, 403);
+  assert.equal((await add({rowId:'p3', from:3})).status, 200);
+  await call('/rows/p3', { method: 'PUT', body: { row: row('p3', '주간활동', { prog:'변경' }) }, as:'ju' });
+  await call('/rows/p4', { method: 'DELETE', as:'ju' });
+  const closed = await month();
+  assert.equal(closed.rows.find(x => x.id === 'p3').pend.kind, 'edit');
+  assert.equal(closed.rows.find(x => x.id === 'p4').pend.kind, 'del');
+  assert.equal(closed.ops.find(x => x.id === 'px').pend.kind, 'new');
+  for (const id of ['p3', 'p4']) await call('/rows/' + id, { method: 'DELETE', as: 'admin' });
+  await call('/month/period', { method:'POST', body:{ym, from:t, to:''}, as:'admin' });
+  assert.equal((await create('ju')).status, 403);
+  await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: kstToday(), to: kstToday() }, as: 'admin' });
 });
 
 test('비밀번호: 해시로만 저장, 바꾸면 그 부서 기기는 다시 들어와야, 이름을 바꿔도 토큰은 그대로', async () => {
