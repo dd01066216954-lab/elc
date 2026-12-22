@@ -7,7 +7,7 @@
 //
 // 권한 (화면 버튼이 보이든 말든 서버가 다시 확인한다)
 //   보기(GET /api/month)        누구나
-//   신청서 줄·그날만 바꾼 칸    부서 토큰은 자기 부서 것만. 확정된 달이나 신청 기간 밖이면 서버가 승인 대기로 저장
+//   신청서 줄·그날만 바꾼 칸    부서 토큰은 자기 부서 것만. 신규 신청은 기간 안에만, 기간 밖 변경은 승인 대기
 //   승인·확정·지우기·기간·부서·규칙  관리자 토큰만
 
 import { ensureSchema, ROOM } from './schema.js';
@@ -80,7 +80,7 @@ async function route(request, env, url) {
   }
   if (path === '/month/period' && method === 'POST') {
     admin();
-    // 신청 기간 (모든 부서 같은 기간). 둘 다 비우면 기간 없음
+    // 신청 기간 (모든 부서 같은 기간). 두 날짜가 모두 있어야 접수
     const ym = ymOf(body.ym), from = dayOf(body.from), to = dayOf(body.to);
     if (from && to && from > to) throw new Bad('시작일이 마감일보다 늦어요.');
     await monthMustExist(db, ym);
@@ -201,13 +201,13 @@ async function monthMustExist(db, ym) {
   if (!(await db.prepare('SELECT 1 FROM months WHERE room = ? AND ym = ?').bind(ROOM, ym).first())) await ensureMonth(db, ym);
 }
 
-// 부서가 고치면 승인 대기가 되는 달인가: 확정됐거나, 신청 기간이 정해져 있고 오늘(한국 날짜)이 그 밖
-async function needsApproval(db, ym) {
+// 신규 접수와 기존 신청의 변경 승인은 별개다. 한국 날짜 기준 양 끝날을 포함한다.
+async function needsApproval(db, ym, isNew = false) {
   const mo = await db.prepare('SELECT confirmed, open_from, open_to FROM months WHERE room = ? AND ym = ?').bind(ROOM, ym).first();
-  if (!mo) return false;
-  if (mo.confirmed) return true;
   const t = kstToday();
-  return !!((mo.open_from && t < mo.open_from) || (mo.open_to && t > mo.open_to));
+  const open = mo && mo.open_from && mo.open_to && mo.open_from <= t && t <= mo.open_to;
+  if (isNew && !open) throw new Bad('신청 기간이 아니어서 신규 신청을 할 수 없어요.', 403);
+  return !open || !!mo.confirmed;
 }
 function kstToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
 
@@ -281,7 +281,7 @@ async function postRow(db, who, ym, raw) {
   ownDept(who, r.dept);
   await monthMustExist(db, ym);
   const asked = r.pend;
-  if (who.role !== 'admin') r.pend = (await needsApproval(db, ym)) ? { kind: 'new', prev: null } : null;
+  if (who.role !== 'admin') r.pend = (await needsApproval(db, ym, true)) ? { kind: 'new', prev: null } : null;
   await rowInsert(db, ym, r, Date.now(), false).run().catch((e) => { throw dup(e); });
   return { ok: true, fixed: !samePend(asked, r.pend) };
 }
@@ -343,7 +343,16 @@ async function postOp(db, who, ym, raw) {
   await monthMustExist(db, ym);
   const asked = cleanPend(raw.pend, cleanBlk);
   let pend = asked;
-  if (who.role !== 'admin') pend = (await needsApproval(db, ym)) ? { kind: 'new', prev: null } : null;
+  if (who.role !== 'admin') {
+    // 기존 신청서 줄에 연결된 날짜 변경은 신규 신청이 아니다.
+    if (blk?.rowId) {
+      const row = await db.prepare('SELECT dept FROM rows WHERE room = ? AND ym = ? AND id = ?')
+        .bind(ROOM, ym, blk.rowId).first();
+      if (!row || row.dept !== who.dept) throw new Bad('기존 신청을 확인할 수 없어요.', 403);
+    }
+    const isNew = type === 'add' && !blk.rowId;
+    pend = (await needsApproval(db, ym, isNew)) ? { kind: 'new', prev: null } : null;
+  }
   await db.prepare(`INSERT INTO ops (id, room, ym, d, type, row_id, blk, pend_kind, pend_prev, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(id, ROOM, ym, d, type, rowId, blk ? JSON.stringify(blk) : null,
