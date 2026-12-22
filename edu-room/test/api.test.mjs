@@ -208,6 +208,35 @@ test('신청 기간 밖이면 신규 차단, 안이면 바로 (한국 날짜 기
   await call('/month/period', { method: 'POST', body: { ym: '2026-10', from: kstToday(), to: kstToday() }, as: 'admin' });
 });
 
+test('한국 시간 시작 분부터 마감 직전까지 접수, 이후 변경은 승인 대기', async (ctx) => {
+  const ym = '2026-10', date = addDays(kstToday(), -1);
+  const period = { from:date, to:date, fromTime:'09:00', toTime:'18:00' };
+  const set = (p) => call('/month/period', {method:'POST', body:{ym,...p}, as:'admin'});
+  const add = (id) => call('/rows', {method:'POST', body:{ym,row:row(id,'주간활동')}, as:'ju'});
+  for (const time of ['09:00','08:59','24:00','12:60','12:00:30','']) {
+    assert.equal((await set({...period, toTime:time})).status,400);
+  }
+  assert.equal((await set(period)).status,200);
+  assert.deepEqual((await month()).period,period);
+  let clock;
+  ctx.mock.method(Date,'now',()=>clock);
+  const at = (time) => { clock = Date.parse(date+'T'+time+'+09:00'); };
+  at('08:59:59');
+  assert.equal((await add('early')).status,403);
+  at('09:00:00');
+  assert.equal((await add('start')).status,200);
+  at('17:59:59');
+  assert.equal((await add('last')).status,200);
+  at('18:00:00');
+  assert.equal((await add('late')).status,403);
+  await call('/rows/start',{method:'DELETE',as:'ju'});
+  assert.equal((await month()).rows.find(r=>r.id==='start').pend.kind,'del');
+  assert.equal((await set({...period,to:addDays(date,1),toTime:'08:00'})).status,200);
+  assert.equal((await add('overnight')).status,200);
+  for (const id of ['start','last','overnight']) await call('/rows/'+id,{method:'DELETE',as:'admin'});
+  await set({from:addDays(date,1),to:addDays(date,1)});
+});
+
 test('비밀번호: 해시로만 저장, 바꾸면 그 부서 기기는 다시 들어와야, 이름을 바꿔도 토큰은 그대로', async () => {
   await call('/depts', { method: 'PUT', body: { action: 'pin', name: '주간활동', pin: '5555' }, as: 'admin' });
   const raw = await env.DB.prepare("SELECT pin_hash FROM depts WHERE name = '주간활동'").first();
