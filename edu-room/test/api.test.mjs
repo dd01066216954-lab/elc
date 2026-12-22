@@ -384,3 +384,65 @@ test('월별 작성 완료·재수정·공지 권한·부서별 반려 사유', 
   assert.deepEqual((await get('admin')).progress,[]);
   assert.deepEqual((await get('admin')).feedback,[]);
 });
+
+test('겹침 허용, 당사자만 협의 기록, 협의 상태가 승인에 영향 없음', async () => {
+  const ym='2027-06', d=2;
+  const get=async as=>(await call('/month?ym='+ym,{as})).data;
+  const post=(path,body,as='admin')=>call(path,{as,method:'POST',body:{ym,...body}});
+  const from=kstToday();
+  await post('/month/period',{from,to:from});
+  const a=row('dupe1','주간활동'),b=row('dupe2','자립지원');
+  for(const [r,as] of [[a,'ju'],[b,'ja']]) assert.equal((await post('/rows',{row:r},as)).status,200);
+  const pair=[a,b].map(r=>({src:'row',id:r.id,dept:r.dept,prog:r.prog,s:600,e:660}));
+  const data={d,pair,state:'협의 중',note:'시간을 확인합니다'};
+  assert.equal((await post('/month/agree',data,'bs')).status,403);
+  assert.equal((await post('/month/agree',data,'ja')).status,200);
+  assert.equal((await post('/month/agree',{...data,state:'협의 완료',note:'공간 분리'},'ju')).status,200);
+  for(const as of ['ju','ja','admin']){
+    const m=await get(as);
+    assert.equal(m.records.length,2);assert.equal(m.records[0].note,'공간 분리');
+    assert.equal(m.rows.find(r=>r.id===a.id).time,a.time);
+  }
+  for(const as of ['bs',undefined]) assert.equal((await get(as)).records.length,0);
+  await post('/month/confirm',{confirmed:true});
+  for(const [r,as] of [[a,'ju'],[b,'ja']]) assert.equal((await call('/rows/'+r.id,{as,method:'PUT',body:{row:{...r,time:'11:00~12:00'}}})).status,200);
+  assert.equal((await post('/month/agree',data,'ju')).status,409);
+  const items=(await get('admin')).rows.filter(r=>r.pend).map(r=>({kind:'row',id:r.id,expected:r}));
+  assert.equal(items.length,2);
+  assert.equal((await post('/approve-many',{items},'ju')).status,403);
+  assert.equal((await post('/approve-many',{items:[items[0],{...items[1],expected:{}}]})).status,409);
+  assert.equal((await get('admin')).rows.filter(r=>r.pend).length,2);
+  assert.equal((await post('/approve-many',{items})).status,200);
+  assert.equal((await get('admin')).rows.filter(r=>r.pend).length,0);
+});
+test('관리자 지정 시간만 차단, 최근 30건 이력과 복원 및 권한 보호', async () => {
+  const ym='2027-08',d=4,from=kstToday();
+  const post=(path,body,as='admin')=>call(path,{as,method:'POST',body:{ym,...body}});
+  const get=async ()=>(await call('/month?ym='+ym,{as:'admin'})).data;
+  const history=async ()=>(await call('/month/history?ym='+ym,{as:'admin'})).data;
+  await post('/month/period',{from,to:from});
+  const block={d,start:600,finish:660,reason:'점검'};
+  assert.equal((await post('/month/block',block,'ju')).status,403);
+  assert.equal((await post('/month/block',block)).status,200);
+  const r=row('blockedRow','주간활동');
+  assert.equal((await post('/rows',{row:r},'ju')).status,409);
+  assert.equal((await post('/ops',{op:{type:'add',id:'blockedOp',d,blk:r}},'ju')).status,409);
+  r.time='11:00~12:00';
+  assert.equal((await post('/rows',{row:r},'ju')).status,200);
+  assert.equal((await call('/rows/'+r.id,{method:'PUT',body:{row:{...r,time:'10:30~11:30'}},as:'ju'})).status,409);
+  assert.equal((await call('/month/history?ym='+ym,{as:'ju'})).status,403);
+  for(let i=0;i<32;i++)await call('/rows/'+r.id,{method:'PUT',body:{row:{...r,prog:'활동'+i}},as:'ju'});
+  const list=await history();
+  assert.equal(list.length,30);assert.equal(list[0].actor,'주간활동');
+  const args={head:list[0].id,id:list[0].id};
+  assert.equal((await post('/month/restore',args,'ju')).status,403);
+  assert.equal((await post('/month/restore',args)).status,200);
+  assert.equal((await get()).rows.find(x=>x.id===r.id).prog,'활동30');
+  assert.equal((await get()).blocks.length,1);
+  assert.equal((await post('/month/restore',args)).status,409);
+  const back=(await history())[0].id;
+  assert.equal((await post('/month/restore',{head:back,id:back})).status,200);
+  assert.equal((await get()).rows.find(x=>x.id===r.id).prog,'활동31');
+  await post('/month/block',{remove:(await get()).blocks[0].id});
+  assert.equal((await get()).blocks.length,0);
+});
