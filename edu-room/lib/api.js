@@ -40,7 +40,7 @@ async function route(request, env, url) {
   const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
   let m;
 
-  if (path === '/month' && method === 'GET') return json(await monthPayload(env, ymOf(url.searchParams.get('ym'))));
+  if (path === '/month' && method === 'GET') return json(await monthPayload(env, ymOf(url.searchParams.get('ym')), await whoIs(db,request)));
   if (path === '/login' && method === 'POST') return login(db, body, request);
 
   // 여기부터는 모두 쓰기: 토큰이 있어야 한다
@@ -48,6 +48,22 @@ async function route(request, env, url) {
   if (!who) return json({ error: '다시 들어와 주세요.', login: true }, 401);
   const admin = () => { if (who.role !== 'admin') throw new Bad('관리자만 할 수 있어요.', 403); };
 
+  if (path === '/month/progress' && method === 'POST') {
+    if (who.role !== 'dept') throw new Bad('부서로 들어와 주세요.',403);
+    const ym = ymOf(body.ym);
+    if (typeof body.done !== 'boolean') throw new Bad('완료 여부를 확인해 주세요.');
+    await monthMustExist(db,ym);
+    await progress(db,who,ym,body.done);
+    return json({ok:true});
+  }
+  if (path === '/month/announcement' && method === 'POST') {
+    admin();
+    const ym = ymOf(body.ym), text = String(body.text || '').trim();
+    if (text.length > 500) throw new Bad('공지사항은 500자까지 적을 수 있어요.');
+    await db.prepare('INSERT OR REPLACE INTO settings(room,key,value) VALUES(?,?,?)')
+      .bind(ROOM,'notice:'+ym,text).run();
+    return json({ok:true});
+  }
   if (path === '/rows' && method === 'POST') return json(await postRow(db, who, ymOf(body.ym), body.row));
   if ((m = path.match(/^\/rows\/([^/]+)$/))) {
     const id = idOf(decodeURIComponent(m[1]));
@@ -66,17 +82,19 @@ async function route(request, env, url) {
     admin();
     const ym = ymOf(body.ym);
     await db.prepare('UPDATE months SET confirmed = ? WHERE room = ? AND ym = ?').bind(body.confirmed ? 1 : 0, ROOM, ym).run();
-    return json(await monthPayload(env, ym));
+    return json(await monthPayload(env, ym, who));
   }
   if (path === '/month/clear' && method === 'POST') {
     admin();
     const ym = ymOf(body.ym);
     await db.batch([
+      db.prepare('DELETE FROM room_progress WHERE room = ? AND ym = ?').bind(ROOM,ym),
+      db.prepare('DELETE FROM room_feedback WHERE room = ? AND ym = ?').bind(ROOM,ym),
       db.prepare('DELETE FROM rows WHERE room = ? AND ym = ?').bind(ROOM, ym),
       db.prepare('DELETE FROM ops WHERE room = ? AND ym = ?').bind(ROOM, ym),
       db.prepare('UPDATE months SET confirmed = 0, imported_from = NULL, imported_n = NULL WHERE room = ? AND ym = ?').bind(ROOM, ym),
     ]);
-    return json(await monthPayload(env, ym));
+    return json(await monthPayload(env, ym, who));
   }
   if (path === '/month/period' && method === 'POST') {
     admin();
@@ -138,14 +156,20 @@ async function listPosts(db, who) {
 }
 
 /* ===== 한 달 불러오기 ===== */
-async function monthPayload(env, ym) {
+// 자동 이월이나 관리자 작업은 담당자의 작성 완료를 대신하지 않는다.
+async function progress(db,who,ym,done=false) {
+  if (who.role !== 'dept') return;
+  await db.prepare('INSERT OR REPLACE INTO room_progress(room,ym,dept,done) VALUES(?,?,?,?)')
+    .bind(ROOM,ym,who.dept,done ? 1 : 0).run();
+}
+async function monthPayload(env, ym, viewer = null) {
   const db = env.DB;
   await ensureMonth(db, ym);
   // 지워진 신청서 줄에 딸려 남은 칸 정리 (예전에는 줄을 지워도 그날만 옮긴 칸이 남았음)
   await db.prepare(`DELETE FROM ops WHERE room = ?1 AND ym = ?2 AND (
       (type = 'remove' AND row_id NOT IN (SELECT id FROM rows WHERE room = ?1)) OR
       (json_extract(blk, '$.rowId') IS NOT NULL AND json_extract(blk, '$.rowId') NOT IN (SELECT id FROM rows WHERE room = ?1)))`).bind(ROOM, ym).run();
-  const [mo, rows, ops, depts, settings, waiting, times, holidays] = await Promise.all([
+  const [mo, rows, ops, depts, settings, waiting, times, holidays, states, feedback, notice] = await Promise.all([
     db.prepare('SELECT confirmed, imported_from, imported_n, open_from, open_to FROM months WHERE room = ? AND ym = ?').bind(ROOM, ym).first(),
     db.prepare('SELECT * FROM rows WHERE room = ? AND ym = ? ORDER BY rowid').bind(ROOM, ym).all(),
     db.prepare('SELECT * FROM ops WHERE room = ? AND ym = ? ORDER BY rowid').bind(ROOM, ym).all(),
@@ -155,6 +179,11 @@ async function monthPayload(env, ym) {
     // 이용시간 빠른 선택에 쓰는, 다른 달에 부서마다 쓴 시간
     db.prepare('SELECT dept, time, COUNT(*) AS n FROM rows WHERE room = ? AND ym <> ? AND time <> \'\' GROUP BY dept, time').bind(ROOM, ym).all(),
     getHolidays(env, ym),
+    viewer ? db.prepare('SELECT dept, done FROM room_progress WHERE room=? AND ym=? AND (?=1 OR dept=?)')
+      .bind(ROOM,ym,viewer.role === 'admin' ? 1 : 0,viewer.dept || '').all() : {results:[]},
+    viewer ? db.prepare('SELECT dept,subject,reason,created_at FROM room_feedback WHERE room=? AND ym=? AND (?=1 OR dept=?) ORDER BY created_at DESC LIMIT 50')
+      .bind(ROOM,ym,viewer.role === 'admin' ? 1 : 0,viewer.dept || '').all() : {results:[]},
+    viewer ? db.prepare('SELECT value FROM settings WHERE room=? AND key=?').bind(ROOM,'notice:'+ym).first() : null,
   ]);
   const set = Object.fromEntries(settings.results.map((r) => [r.key, r.value]));
   return {
@@ -162,6 +191,7 @@ async function monthPayload(env, ym) {
     confirmed: !!mo.confirmed,
     imported: mo.imported_from ? { from: mo.imported_from, n: mo.imported_n } : null,
     period: readPeriod(mo),
+    progress: states.results, feedback: feedback.results, announcement: notice?.value || '',
     rows: rows.results.map(rowOut),
     ops: ops.results.map(opOut),
     depts: depts.results.map((d) => ({ name: d.name, ci: d.color_idx, hasPin: !!d.pin_hash, manager: d.manager || '' })),
@@ -288,6 +318,7 @@ async function postRow(db, who, ym, raw) {
   const asked = r.pend;
   if (who.role !== 'admin') r.pend = (await needsApproval(db, ym, true)) ? { kind: 'new', prev: null } : null;
   await rowInsert(db, ym, r, Date.now(), false).run().catch((e) => { throw dup(e); });
+  await progress(db,who,ym);
   return { ok: true, fixed: !samePend(asked, r.pend) };
 }
 
@@ -308,6 +339,7 @@ async function putRow(db, who, raw) {
     } else r.pend = old.pend; // 부서는 승인 대기 표시를 스스로 풀 수 없다
   }
   await rowUpdate(db, r, Date.now()).run();
+  await progress(db,who,cur.ym);
   return { ok: true, fixed: !samePend(asked, r.pend) };
 }
 
@@ -320,12 +352,14 @@ async function deleteRow(db, who, id) {
     // 확정된 달·신청 기간 밖: 바로 지우지 않고 삭제 승인 대기
     const base = old.pend && old.pend.prev ? old.pend.prev : fieldsOf(old);
     await rowUpdate(db, { ...old, ...base, pend: { kind: 'del', prev: base } }, Date.now()).run();
+    await progress(db,who,cur.ym);
     return { ok: true, fixed: true };
   }
   await db.batch([
     db.prepare('DELETE FROM rows WHERE room = ? AND id = ?').bind(ROOM, id),
     db.prepare("DELETE FROM ops WHERE room = ? AND (row_id = ?2 OR json_extract(blk, '$.rowId') = ?2)").bind(ROOM, id), // 이날 빼기 + 그날만 옮긴 칸
   ]);
+  await progress(db,who,cur.ym);
   return { ok: true };
 }
 
@@ -363,6 +397,7 @@ async function postOp(db, who, ym, raw) {
     .bind(id, ROOM, ym, d, type, rowId, blk ? JSON.stringify(blk) : null,
       pend ? pend.kind : null, pend && pend.prev ? JSON.stringify(pend.prev) : null, Date.now())
     .run().catch((e) => { throw dup(e); });
+  await progress(db,who,ym);
   return { ok: true, fixed: !samePend(asked, pend) };
 }
 
@@ -388,6 +423,7 @@ async function putOp(db, who, raw) {
   }
   await db.prepare('UPDATE ops SET blk = ?, pend_kind = ?, pend_prev = ?, updated_at = ? WHERE room = ? AND id = ?')
     .bind(blk ? JSON.stringify(blk) : null, pend ? pend.kind : null, pend && pend.prev ? JSON.stringify(pend.prev) : null, Date.now(), ROOM, id).run();
+  await progress(db,who,cur.ym);
   return { ok: true, fixed: !samePend(asked, pend) };
 }
 
@@ -401,49 +437,56 @@ async function deleteOp(db, who, id) {
     const base = old.pend && old.pend.prev ? old.pend.prev : old.blk;
     await db.prepare("UPDATE ops SET blk = ?, pend_kind = 'del', pend_prev = ?, updated_at = ? WHERE room = ? AND id = ?")
       .bind(JSON.stringify(base), JSON.stringify(base), Date.now(), ROOM, id).run();
+    await progress(db,who,cur.ym);
     return { ok: true, fixed: true };
   }
   await db.prepare('DELETE FROM ops WHERE room = ? AND id = ?').bind(ROOM, id).run();
+  await progress(db,who,cur.ym);
   return { ok: true };
 }
 
 /* ===== 승인 / 반려 (시안의 decide 와 같은 규칙) ===== */
 // 승인: new/edit → 확정, del → 삭제.  반려: new → 삭제, edit → 이전 값 복구, del → 그대로 둠
-async function approve(env, { kind, id, ok }) {
+async function approve(env, { kind, id, ok, reason = '', expected }) {
   const db = env.DB;
   id = idOf(id);
   const now = Date.now();
   let ym;
+  reason = String(reason).trim();
+  if (reason.length > 300 || typeof ok !== 'boolean') throw new Bad('처리 내용과 반려 사유를 확인해 주세요.');
+  function apply(raw, dept, subject, statements) {
+    if (!raw.pend_kind || (expected && JSON.stringify(expected) !== JSON.stringify(kind === 'row' ? rowOut(raw) : opOut(raw))))
+      throw new Bad('이미 처리됐거나 요청이 바뀌었어요. 다시 확인해 주세요.',409);
+    if (!ok && dept) statements.push(db.prepare(
+      'INSERT INTO room_feedback(room,ym,dept,subject,reason,created_at) VALUES(?,?,?,?,?,?)')
+      .bind(ROOM,ym,dept,subject,reason || '사유를 따로 적지 않았어요.',now));
+    return db.batch(statements);
+  }
   if (kind === 'row') {
     const raw = await db.prepare('SELECT * FROM rows WHERE room = ? AND id = ?').bind(ROOM, id).first();
     if (!raw) throw new Bad('그 줄은 이미 없어요.', 404);
     ym = raw.ym;
     const r = rowOut(raw), k = r.pend && r.pend.kind;
-    const del = () => db.batch([
+    const remove = (ok && k === 'del') || (!ok && k === 'new');
+    const statements = remove ? [
       db.prepare('DELETE FROM rows WHERE room = ? AND id = ?').bind(ROOM, id),
-      db.prepare("DELETE FROM ops WHERE room = ? AND (row_id = ?2 OR json_extract(blk, '$.rowId') = ?2)").bind(ROOM, id), // 이날 빼기 + 그날만 옮긴 칸
-    ]);
-    const clear = () => db.prepare('UPDATE rows SET pend_kind = NULL, pend_prev = NULL, updated_at = ? WHERE room = ? AND id = ?').bind(now, ROOM, id).run();
-    if (ok) { if (k === 'del') await del(); else await clear(); }
-    else if (k === 'new') await del();
-    else if (k === 'edit' && r.pend.prev) await rowUpdate(db, { ...r, ...r.pend.prev, pend: null }, now).run();
-    else await clear();
+      db.prepare("DELETE FROM ops WHERE room = ? AND (row_id = ?2 OR json_extract(blk, '$.rowId') = ?2)").bind(ROOM,id)
+    ] : [!ok && k === 'edit' && r.pend.prev
+      ? rowUpdate(db,{...r,...r.pend.prev,pend:null},now)
+      : db.prepare('UPDATE rows SET pend_kind=NULL, pend_prev=NULL, updated_at=? WHERE room=? AND id=?').bind(now,ROOM,id)];
+    await apply(raw,r.dept,[r.prog || '신청서',r.time].filter(Boolean).join(' · '),statements);
   } else if (kind === 'op') {
     const raw = await db.prepare('SELECT * FROM ops WHERE room = ? AND id = ?').bind(ROOM, id).first();
     if (!raw) throw new Bad('그 칸은 이미 없어요.', 404);
     ym = raw.ym;
     const o = opOut(raw), k = o.pend && o.pend.kind;
-    const del = () => db.prepare('DELETE FROM ops WHERE room = ? AND id = ?').bind(ROOM, id).run();
-    const clear = () => db.prepare('UPDATE ops SET pend_kind = NULL, pend_prev = NULL, updated_at = ? WHERE room = ? AND id = ?').bind(now, ROOM, id).run();
-    if (o.type === 'remove') await (ok ? clear() : del());
-    else if (ok) await (k === 'del' ? del() : clear());
-    else if (k === 'new') await del();
-    else if (k === 'edit' && o.pend.prev) {
-      await db.prepare('UPDATE ops SET blk = ?, pend_kind = NULL, pend_prev = NULL, updated_at = ? WHERE room = ? AND id = ?')
-        .bind(JSON.stringify(o.pend.prev), now, ROOM, id).run();
-    } else await clear();
+    const remove = o.type === 'remove' ? !ok : (ok && k === 'del') || (!ok && k === 'new');
+    const stmt = remove ? db.prepare('DELETE FROM ops WHERE room=? AND id=?').bind(ROOM,id)
+      : db.prepare('UPDATE ops SET blk=?, pend_kind=NULL, pend_prev=NULL, updated_at=? WHERE room=? AND id=?')
+        .bind(!ok && k === 'edit' && o.pend.prev ? JSON.stringify(o.pend.prev) : raw.blk, now,ROOM,id);
+    await apply(raw,await opDept(db,raw),o.d+'일 · '+(o.blk?.prog || '일정 변경'),[stmt]);
   } else throw new Bad('무엇을 승인할지 몰라요.');
-  return monthPayload(env, ym);
+  return monthPayload(env, ym, {role:'admin'});
 }
 
 /* ===== 부서 / 비밀번호 / 규칙 ===== */
@@ -457,7 +500,8 @@ async function changeDept(db, { action, name, to, pin, manager }) {
     const sort = results.reduce((a, d) => Math.max(a, d.sort + 1), 0);
     await db.prepare('INSERT OR IGNORE INTO depts (room, name, color_idx, pin_hash, sort) VALUES (?, ?, ?, NULL, ?)').bind(ROOM, name, ci, sort).run();
   } else if (action === 'remove') {
-    await db.prepare('DELETE FROM depts WHERE room = ? AND name = ?').bind(ROOM, name).run();
+    await db.batch(['depts','room_progress','room_feedback'].map(table =>
+      db.prepare('DELETE FROM '+table+' WHERE room=? AND '+(table === 'depts' ? 'name' : 'dept')+'=?').bind(ROOM,name)));
   } else if (action === 'rename') {
     to = str(to).trim();
     if (!to) throw new Bad('새 이름을 적어 주세요.');
@@ -466,6 +510,8 @@ async function changeDept(db, { action, name, to, pin, manager }) {
     await db.batch([
       db.prepare('UPDATE depts SET name = ?2 WHERE room = ?3 AND name = ?1').bind(name, to, ROOM),
       db.prepare('UPDATE rows SET dept = ?2 WHERE room = ?3 AND dept = ?1').bind(name, to, ROOM),
+      db.prepare('UPDATE room_progress SET dept=? WHERE room=? AND dept=?').bind(to,ROOM,name),
+      db.prepare('UPDATE room_feedback SET dept=? WHERE room=? AND dept=?').bind(to,ROOM,name),
       db.prepare('UPDATE posts SET dept = ?2 WHERE room = ?3 AND dept = ?1').bind(name, to, ROOM),
       db.prepare("UPDATE rows SET pend_prev = json_set(pend_prev, '$.dept', ?2) WHERE room = ?3 AND json_extract(pend_prev, '$.dept') = ?1").bind(name, to, ROOM),
       db.prepare("UPDATE ops SET blk = json_set(blk, '$.dept', ?2) WHERE room = ?3 AND json_extract(blk, '$.dept') = ?1").bind(name, to, ROOM),

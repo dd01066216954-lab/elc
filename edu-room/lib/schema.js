@@ -5,6 +5,11 @@
 export const ROOM = '4f-edu';
 
 const TABLES = [
+  `CREATE TABLE IF NOT EXISTS room_progress (
+    room TEXT, ym TEXT, dept TEXT, done INTEGER NOT NULL, PRIMARY KEY(room,ym,dept))`,
+  `CREATE TABLE IF NOT EXISTS room_feedback (
+    room TEXT, ym TEXT, dept TEXT, subject TEXT, reason TEXT, created_at INTEGER)`,
+  'CREATE INDEX IF NOT EXISTS feedback_month ON room_feedback(room,ym,dept,created_at)',
   `CREATE TABLE IF NOT EXISTS depts (
     id INTEGER PRIMARY KEY, room TEXT NOT NULL, name TEXT NOT NULL,
     color_idx INTEGER NOT NULL, pin_hash TEXT, sort INTEGER NOT NULL,
