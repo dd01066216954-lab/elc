@@ -641,11 +641,13 @@ function ovName(name){ var m = mgrOf(name); return '<span class="ovd"'+(m ? ' da
 function deptRank(name){ var i = DB.depts.findIndex(function(x){ return x.name === name; }); return i < 0 ? 99 : i; }
 function canEdit(dept){ return admin || (DB.me && dept === DB.me); }
 function needsApproval(){ return !admin && (M().confirmed || !periodOpen()); }
-/* 신청 기간: 정하지 않으면 늘 열려 있음. 기간 밖에서 부서가 고치면 승인 대기 */
+/* 기간 미설정·기간 밖은 신규 접수 중단, 기존 신청 변경은 승인 대기 */
 function todayStr(){ if (DB.today) return DB.today; var n = new Date(); return n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate()); }
 function periodOpen(){
   var p = M().period, t = todayStr();
-  return !p || ((!p.from || t >= p.from) && (!p.to || t <= p.to));
+  return !!(p && p.from && p.to && p.from <= t && t <= p.to);
+}
+function canApply(){ return admin || periodOpen();
 }
 function dayText(s){
   if (!s) return '';
@@ -655,9 +657,9 @@ function dayText(s){
 function periodHTML(scr){
   var p = M().period, t = ym();
   if (scr && admin) {
-    var st = !p ? '<span class="pstate">정하지 않으면 확정 전까지 언제든 적을 수 있어요</span>'
+    var st = !p || !p.from || !p.to ? '<span class="pstate">시작일과 마감일을 모두 정해야 신규 신청을 받아요</span>'
            : periodOpen() ? '<span class="pstate open">지금 신청 받는 중</span>'
-           : '<span class="pstate shut">'+(p.from && todayStr() < p.from ? '아직 신청 기간 전' : '신청 기간 끝남')+' · 부서가 적으면 승인 대기</span>';
+           : '<span class="pstate shut">'+(p.from && todayStr() < p.from ? '아직 신청 기간 전' : '신청 기간 끝남')+' · 신규 신청 불가 · 변경은 승인 대기</span>';
     var wrote = {}; M().rows.forEach(function(r){ wrote[r.dept] = true; });
     var miss = DB.depts.filter(function(d){ return !wrote[d.name]; });
     var missH = '<div class="period missing"><b>아직 안 적은 부서</b>'+(miss.length
@@ -667,12 +669,13 @@ function periodHTML(scr){
       '<input type="date" data-pk="from" value="'+esc(p && p.from || '')+'" aria-label="신청 시작일"> ~ '+
       '<input type="date" data-pk="to" value="'+esc(p && p.to || '')+'" aria-label="신청 마감일">'+st+'</div>' + missH;
   }
-  if (!p) return '';
+  if (!p && !scr) return '';
+  if (!p) return '<div class="period"><b>'+t.m+'월 신청 기간 미정</b><span class="pstate shut">신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span></div>';
   var when = (p.from ? dayText(p.from) : '') + ' ~ ' + (p.to ? dayText(p.to) : '');
   if (!scr) return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+'</div>';
   return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+
-    (periodOpen() ? '<span class="pstate open">지금 적으면 바로 반영돼요</span>'
-                  : '<span class="pstate shut">신청 기간이 아니라 관리자 승인 후 반영돼요</span>')+'</div>';
+    (periodOpen() ? '<span class="pstate open">지금 신청 받는 중</span>'
+                  : '<span class="pstate shut">신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span>')+'</div>';
 }
 function changePeriod(el){
   var mo = M(), p = {from: mo.period && mo.period.from || '', to: mo.period && mo.period.to || ''};
@@ -1111,7 +1114,7 @@ function formHTML(mode){
        '<thead><tr><th>순번</th>'+cols.map(function(c){ return '<th>'+NAMES[c]+'</th>'; }).join('')+(scr ? '<th></th>' : '')+'</tr></thead><tbody>';
   var ov = scr ? rowOverlaps() : {};
   var rows = visibleRows(mode);
-  var total = scr ? rows.length + 1 : Math.max(rows.length, 12);
+  var total = scr ? rows.length + (canApply() ? 1 : 0) : Math.max(rows.length, 12);
   for (var i = 0; i < total; i++) {
     var r = rows[i], pk = r && r.pend && scr ? r.pend.kind : null;
     var rid = r ? 'r:'+r.id : 'b:'+i;
@@ -1150,7 +1153,7 @@ function formHTML(mode){
     if (scr && openTime === rid) h += timePickHTML(rid, r, cols.length + 2);
   }
   h += '</tbody></table>';
-  if (scr) {
+  if (scr && canApply()) {
     h += '<div class="foot"><span>빈 줄에 적으면 줄이 늘어나요.</span>';
     if (admin) h += '<button class="btn danger" data-act="clearMonth">'+t.m+'월 전부 지우기</button>';
     h += '</div>';
@@ -1202,8 +1205,8 @@ function barHTML(){
   }
   if (view === 'form' || view === 'cal') h += '<button class="btn" data-act="print">인쇄</button>';
   if (admin) h += '<button class="btn '+(mo.confirmed ? 'done' : 'primary')+'" data-act="confirm">'+(mo.confirmed ? '✓ '+t.m+'월 확정됨' : t.m+'월 확정')+'</button>';
-  else if (mo.confirmed) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 확정됨 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
-  else if (!periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 신청 기간이 아니에요 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
+  else if (mo.confirmed && periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 확정됨 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
+  else if (!periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span>';
   return h;
 }
 /* 달 고르기: 위쪽 'N년 N월'을 누르면 열두 달이 펼쳐짐 */
@@ -1294,7 +1297,7 @@ function howtoHTML(){
   '<li>줄을 없애려면 줄 끝 <b>지우기</b>.</li></ol>'+
   '<h3>현황표</h3><p>우리 부서 칸을 눌러 글자를 고치면 <b>그날만</b> 바뀌어요. 칸에 마우스를 올리면 나오는 <b>×</b>는 그날만 빼기, 빈 곳을 누르면 그날 하루짜리 일정을 적어요. '+
   '빨간 테두리는 다른 일정과 <b>겹침</b>이에요. 겹친 부서 이름에 마우스를 올리면 담당자가 보여요. 담당자끼리 시간을 맞춰 주세요.</p>'+
-  '<h3>신청 기간과 확정</h3><p>신청 기간이 아니거나 관리자가 확정한 달에 고치면 바로 바뀌지 않고 점선의 <b>승인 대기</b>가 돼요. 관리자가 승인하면 반영돼요.</p>'+
+  '<h3>신청 기간과 확정</h3><p>신규 신청은 시작일부터 마감일까지만 가능해요. 기간 미정·기간 밖이거나 관리자가 확정한 달에 기존 신청을 수정·삭제하면 바로 바뀌지 않고 점선의 <b>승인 대기</b>가 돼요. 관리자가 승인하면 반영돼요.</p>'+
   '<h3>인쇄 · 휴대폰</h3><p><b>인쇄</b>를 누르면 보고 있는 신청서나 현황표가 A4 한 장으로 나와요. 휴대폰에서는 현황표가 한 주씩 나오고 ◀ ▶ 로 넘겨요. 크롬의 <b>설치</b>나 <b>홈 화면에 추가</b>로 앱처럼 쓸 수 있어요.</p>';
   if (admin) h += '<h3>관리자</h3><ul>'+
     '<li><b>부서</b> 탭: 부서 이름·담당자·비밀번호. 비밀번호를 바꾸거나 없애면 그 부서 기기는 다시 들어와야 해요.</li>'+
@@ -1421,7 +1424,7 @@ function applyBlock(el, text){
   var forced = admin ? null : DB.me;
   var p = parseBlock(text, forced);
   if (el.classList.contains('newblk')) {
-    if (p) { p.half = el.dataset.half; mo.ops.push({id:uid(), type:'add', d:d, blk:p, pend: conf ? {kind:'new'} : null}); }
+    if (p && canApply()) { p.half = el.dataset.half; mo.ops.push({id:uid(), type:'add', d:d, blk:p, pend: conf ? {kind:'new'} : null}); }
     return commit();
   }
   if (!canEdit(el.dataset.dept)) return;
@@ -1469,7 +1472,7 @@ mainEl.addEventListener('keydown', function(e){
 mainEl.addEventListener('click', function(e){
   var cell = e.target.closest('.half');
   if (!cell || e.target !== cell || cell.classList.contains('out') || cell.classList.contains('hol')) return;
-  if (cell.querySelector('.newblk')) return;
+  if (!canApply() || cell.querySelector('.newblk')) return;
   var nb = document.createElement('div');
   nb.className = 'blk ed newblk ' + (admin ? '' : colorOf(DB.me));
   nb.contentEditable = 'true'; nb.spellcheck = false;
@@ -1522,7 +1525,7 @@ function updateRow(row, fn){
 function rowFor(rid, create){
   var p = rid.split(':'), mo = M();
   if (p[0] === 'r') { var r = mo.rows.find(function(x){ return x.id === p[1]; }); return r && canEdit(r.dept) ? r : null; }
-  if (!create) return null;
+  if (!create || !canApply()) return null;
   var nr = newRow(); mo.rows.push(nr); return nr;
 }
 mainEl.addEventListener('change', function(e){
@@ -1532,7 +1535,7 @@ mainEl.addEventListener('change', function(e){
   var parts = el.dataset.key.split(':'), f = el.dataset.f, v = el.type === 'checkbox' ? el.checked : el.value.trim();
   if (parts[0] === 'b') {
     if (!v) return;
-    var r = rowFor('b:'+parts[1], true); r[f] = v;
+    var r = rowFor('b:'+parts[1], true); if (!r) return; r[f] = v;
     remap = {from:'b:'+parts[1]+':', to:'r:'+r.id+':'};
     if (openPick === 'b:'+parts[1]) openPick = 'r:'+r.id;
     if (openTime === 'b:'+parts[1]) openTime = 'r:'+r.id;
@@ -1685,7 +1688,7 @@ document.addEventListener('click', function(e){
   var act = b.dataset.act, mo = M(), m = ym().m;
   switch (act) {
     case 'confirm':
-      if (!mo.confirmed) return ask({text: m+'월을 확정할까요? 확정한 뒤 각 부서가 새로 적거나 고친 일정은 승인 대기로 들어가요.', okLabel:'확정', onOk:function(){ if (admin) { mo.confirmed = true; markSynced(); sendMonth('/month/confirm', {ym:cur, confirmed:true}); } }});
+      if (!mo.confirmed) return ask({text: m+'월을 확정할까요? 확정 후 변경은 승인 대기로 들어가요. 신규 신청은 신청 기간에만 가능해요.', okLabel:'확정', onOk:function(){ if (admin) { mo.confirmed = true; markSynced(); sendMonth('/month/confirm', {ym:cur, confirmed:true}); } }});
       return ask({text: m+'월 확정을 풀까요? 풀면 각 부서가 바로 고칠 수 있어요.', okLabel:'확정 풀기', onOk:function(){ if (admin) { mo.confirmed = false; markSynced(); sendMonth('/month/confirm', {ym:cur, confirmed:false}); } }});
     case 'clearMonth':
       return ask({text: m+'월 신청서와 현황표를 모두 지울까요? 다른 달은 그대로 두고, 지운 내용은 되돌릴 수 없어요.', okLabel: m+'월 지우기', danger:true, at:b,
