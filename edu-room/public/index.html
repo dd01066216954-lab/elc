@@ -385,6 +385,60 @@ table.mng{width:100%;max-width:640px;margin:0 auto;border-collapse:collapse;bord
 .pp .half .blk{padding:3px 4px;line-height:1.25}
 .pp .title{margin:0 0 8px}
 .pp td{padding:8px!important;height:38px}
+/* 접수 정보와 검토 패널 */
+.overview{margin:0 0 18px;color:#31435b;line-height:1.55;font-size:14px}
+.lineup,.progressList,.broadcast{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.pill,.dept-badge{display:inline-flex;align-items:center;font-size:13px;font-weight:700;border-radius:6px;padding:3px 9px;color:#263345}
+.pill{background:#eef0f4;color:#4a5464;border-radius:20px;padding:5px 12px}
+.pill.green{background:#d6f4e6;color:#116247}
+.pill.blue{background:#e2edff;color:#244da0}
+#countdown,.addRequest,#dialogTitle+.minor{margin-left:auto}
+#countdown{color:#15558b;font-variant-numeric:tabular-nums}
+.subline,.conflictDays{margin-top:6px;font-size:13px;color:#6a4e34}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0 10px}
+.summary>*{padding:12px 16px;background:#f3f6fa;border:1px solid #e1e7ee;border-radius:10px;color:#47596e;font-size:13px;text-align:left}
+.summary strong{display:block;font-size:20px;color:#233953}
+.summary .warn strong{color:#ab4229}
+.summary button:enabled{background:#eaf1ff;border-color:#bacff7}
+.progressList{font-size:12px;gap:8px 16px;margin:10px 0}
+.progressList>span{white-space:nowrap}
+.progressList b{font-weight:500}
+.progressList .finished,#saveState{color:#146647}
+.broadcast{background:#fff7e5;padding:10px 14px;border-radius:8px;margin-top:12px;color:#684a1c}
+.broadcast span,.decisions p,.pair>div{white-space:pre-wrap;overflow-wrap:anywhere}
+.broadcast span{flex:1;min-width:120px}
+.minor{border:1px solid #becbda;background:white;border-radius:7px;min-height:36px;padding:5px 12px;font-weight:600;color:#304966;font-size:14px}
+.minor:hover,.summary button:enabled:hover{border-color:#3b628c;background:#eef4fa;color:#1a3657}
+.minor[aria-pressed=true],.minor.addRequest{background:#234769;color:#fff;border-color:#234769}
+.toolsRow:not(:empty){margin-top:12px;padding-top:12px;border-top:1px solid #e4e9ee}
+#saveState{font-size:13px;white-space:nowrap}
+#feedbackToast{position:fixed;z-index:115;bottom:24px;left:50%;transform:translateX(-50%);background:#193551;color:white;padding:12px 22px;border-radius:12px;max-width:92vw;width:max-content;box-shadow:0 5px 18px #132d4628;pointer-events:none}
+#workDialog{max-height:85vh;width:min(610px,94vw);border:none;border-radius:16px;padding:24px;color:#22334c;box-shadow:0 14px 55px #15294333}
+#workDialog::backdrop{background:#15294366}
+#workDialog h2{margin:0;font-size:20px}
+#workDialog textarea{font:inherit;width:100%;padding:12px;min-height:112px;border:1px solid #9eacbf;border-radius:8px;margin:10px 0}
+#workDialog label{display:block;margin-top:14px}
+.compare{padding:18px 0;border-top:1px solid #dde3eb;margin-top:14px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.pair>div{padding:12px;border-radius:8px;background:#f3f5f8;line-height:1.6}
+.pair>div+div{background:#ecf4ff}
+.pair small{display:block;font-weight:700;color:#586e88;margin-bottom:4px}
+.decisions{padding:10px 12px;background:#fff2ef;color:#873926;border-radius:8px;margin-top:12px}
+.decisions summary{cursor:pointer;font-weight:700;overflow-wrap:anywhere}
+.decisions>div{padding:10px 0 0}.decisions p{margin:4px 0}
+.wk.thisweek .wlabel,.wk .date.today{background:#1e4c76;color:white;font-weight:700}
+.wk.thisweek .date:not(.today){background:#e8f1fa}
+#main .blk.emphasized{box-shadow:inset 0 0 0 3px #205184;font-weight:700}
+#main .blk.emphasized.ov{box-shadow:inset 0 0 0 3px #b83224}
+#main .blk.mutedDept:not(.ov){background:#f4f5f8;color:#596374;border-color:#c9ced7}
+.form td.no .dept-badge{font-size:12px;margin:4px;padding:2px 5px}
+@media(max-width:720px){
+.summary{grid-template-columns:1fr 1fr}.summary>*{padding:8px 10px}.summary strong{font-size:17px}
+.overview{font-size:13px;padding:0 3px}.lineup{gap:7px}
+.pair{grid-template-columns:1fr}#workDialog{padding:16px}
+#countdown{margin:0}.minor{padding:4px 9px;font-size:13px}
+}
+@media print{#feedbackToast,#workDialog,.overview{display:none!important}}
 </style>
 </head>
 <body>
@@ -400,6 +454,8 @@ table.mng{width:100%;max-width:640px;margin:0 auto;border-collapse:collapse;bord
 </div>
 
 <main id="main"></main>
+<dialog id="workDialog" aria-labelledby="dialogTitle"></dialog>
+<div id="feedbackToast" role="status" hidden></div>
 
 <div id="printArea"></div>
 
@@ -467,23 +523,25 @@ function setMonth(data){
     Object.keys(data.holidays).forEach(function(k){ HOL[k] = data.holidays[k]; });
     dCache = {};
   }
-  DB.months[data.ym] = {confirmed:data.confirmed, imported:data.imported, rows:data.rows, ops:data.ops, period:data.period};
+  DB.months[data.ym] = {confirmed:data.confirmed, imported:data.imported, rows:data.rows, ops:data.ops, period:data.period,progress:data.progress || [],feedback:data.feedback || [],announcement:data.announcement || ""};
   if (DB.me && !deptOf(DB.me)) { DB.me = null; savePrefs(); }
   if (data.ym === cur) markSynced();
 }
-function loadMonth(k){ return api('GET', '/month?ym=' + k).then(function(d){ lastSig = syncClock(d); setMonth(d); }); }
+var sessionVersion=0;
+function loadMonth(k){ var version=sessionVersion; return api('GET', '/month?ym=' + k).then(function(d){ if(version!==sessionVersion) return; lastSig = syncClock(d); setMonth(d); }); }
 /* 여러 사람이 동시에: 1분마다, 그리고 창으로 돌아올 때 그 달을 다시 불러온다.
    적는 중(입력 칸·현황표 칸), 달력·시간 고르기, 노란 줄, 저장 중일 때는 건드리지 않는다. */
 var lastSig = '';
 function idle(){
   var ae = document.activeElement;
-  if ((admin && view === 'form' && M() && M().draftPeriod) || pending || !document.getElementById('ask').hidden || openPick || openTime || document.querySelector('.newblk')) return false;
+  if (document.getElementById('workDialog').open || (admin && view === 'form' && M() && M().draftPeriod) || pending || !document.getElementById('ask').hidden || openPick || openTime || document.querySelector('.newblk')) return false;
   return !(ae && ae !== document.body && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)));
 }
 function refresh(){
   if (!M() || document.hidden || !idle()) return;
-  var k = cur;
+  var k = cur, version=sessionVersion;
   api('GET', '/month?ym=' + k).then(function(d){
+    if (version!==sessionVersion) return;
     var sig = syncClock(d);
     if (k !== cur || !idle() || sig === lastSig) return;
     lastSig = sig; setMonth(d); render();
@@ -511,17 +569,31 @@ function sync(){
   };
   diff(mo.rows, snap.rows, '/rows', 'row');
   diff(mo.ops, snap.ops, '/ops', 'op');
+  var approvalRequest=jobs.some(function(j){ return j[2] && (j[2].row || j[2].op).pend; });
+  if (jobs.length && !admin && DB.me) {
+    localProgress(mo,DB.me,false);
+    var stage=document.getElementById('myStage');
+    if (stage) stage.textContent='작성 중';
+  }
+  var removed = jobs.some(function(j){return j[0]==='DELETE';});
   if (snap.imported && !mo.imported) jobs.push(['POST', '/month/notice', {ym:k}]);
   if (DB.rules !== snap.rules) jobs.push(['PUT', '/settings', {rules:DB.rules}]);
   markSynced();
-  jobs.forEach(function(j){ send(function(){ return api(j[0], j[1], j[2]); }); });
+  jobs.forEach(function(j,i){ send(function(){ return api(j[0], j[1], j[2]); },null,
+    i===jobs.length-1 ? (approvalRequest?'관리자 승인을 요청했습니다.':removed?'삭제 내용을 저장했습니다.':'저장했습니다.') : ''); });
 }
 /* 순서대로 보내고, 하나라도 안 되면 서버 내용으로 다시 불러온다 */
 var needReload = false, pending = 0;
-function send(fn, after){
-  pending++;
-  queue = queue.then(fn).then(after || null).catch(saveFailed).then(function(){
-    if (--pending === 0 && needReload) { needReload = false; loadMonth(cur).then(render, function(){}); }
+function send(fn, after, message){
+  if (!pending) saveError=false;
+  pending++; saveState('저장 중…');
+  queue = queue.then(fn).then(after || null).catch(function(e){
+    saveError=true;saveFailed(e);
+  }).then(function(){
+    if (--pending) return;
+    saveState(saveError?'저장 실패':'✓ 저장 완료');
+    if (!saveError && message) toast(message);
+    if (needReload) { needReload = false; loadMonth(cur).then(render, function(){}); }
   });
   return queue;
 }
@@ -535,6 +607,7 @@ function saveFailed(e){
 }
 /* 토큰이 끝났거나 비밀번호가 바뀜 → 다시 들어오게 */
 function loggedOut(){
+  resetSession();
   var wasAdmin = admin;
   if (admin) { admin = false; adminToken = null; if (view === 'dept') view = 'cal'; }
   else { DB.me = null; deptToken = null; }
@@ -547,7 +620,7 @@ function loggedOut(){
   }, 50);
 }
 /* 서버가 처리하고 그 달을 통째로 돌려주는 요청 (승인, 확정, 전부 지우기) */
-function sendMonth(path, body){ send(function(){ return api('POST', path, body); }, function(d){ setMonth(d); render(); }); }
+function sendMonth(path, body, message){ send(function(){ return api('POST', path, body); }, function(d){ setMonth(d); render(); },message || '저장했습니다.'); }
 var uid = function(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); };
 
 /* ---------------- 날짜 도우미 ---------------- */
@@ -655,9 +728,14 @@ function periodOpen(){
     (p.toTime ? now < p.to+'T'+p.toTime : now.slice(0,10) <= p.to));
 }
 function canApply(){ return admin || periodOpen(); }
-var displayedOpen;
+var displayedOpen, displayedDay;
 setInterval(function(){
-  if (M() && !document.hidden && displayedOpen !== periodOpen() && idle()) render();
+  var countdown=document.getElementById('countdown');
+  if (M() && countdown && !document.hidden) {
+    var timeLeft=periodInfo().clock;
+    if (countdown.textContent!==timeLeft) countdown.textContent=timeLeft;
+  }
+  if (M() && !document.hidden && (displayedOpen !== periodOpen() || displayedDay!==todayStr()) && idle()) render();
 }, 1000);
 function dayText(s){
   if (!s) return '';
@@ -670,11 +748,6 @@ function periodHTML(scr){
     var st = !p || !p.from || !p.to ? '<span class="pstate">시작일과 마감일을 모두 정해야 신규 신청을 받아요</span>'
            : periodOpen() ? '<span class="pstate open">지금 신청 받는 중</span>'
            : '<span class="pstate shut">'+(p.from && kstMinute() < p.from+'T'+(p.fromTime || '00:00') ? '아직 신청 기간 전' : '신청 기간 끝남')+' · 신규 신청 불가 · 변경은 승인 대기</span>';
-    var wrote = {}; M().rows.forEach(function(r){ wrote[r.dept] = true; });
-    var miss = DB.depts.filter(function(d){ return !wrote[d.name]; });
-    var missH = '<div class="period missing"><b>아직 안 적은 부서</b>'+(miss.length
-      ? miss.map(function(d){ return '<span class="mchip '+CLS[d.ci % CLS.length]+'">'+esc(d.name)+'</span>'; }).join('')
-      : '<span class="pstate open">모든 부서가 적었어요</span>')+'</div>';
     var a = M().draftPeriod || p || {};
     function pair(key,label,time){
       return '<div class="period-pair"><b>'+label+'</b><input type="date" data-pk="'+key+'" value="'+esc(a[key] || '')+'" aria-label="신청 '+label+'일">'+
@@ -684,15 +757,11 @@ function periodHTML(scr){
       pair('from','시작','09:00')+pair('to','마감','18:00')+
       (p && !p.toTime ? '<span class="pstate">현재 날짜만 적용 중 · 저장하면 입력한 시간으로 변경돼요.</span>' : '')+
       '<button class="btn primary" data-act="savePeriod">기간 저장</button>'+
-      '<span class="pstate" id="periodStatus">'+(M().draftPeriod ? '저장 전' : st)+'</span></div>' + missH;
+      '<span class="pstate" id="periodStatus">'+(M().draftPeriod ? '저장 전' : st)+'</span></div>';
   }
-  if (!p && !scr) return '';
-  if (!p) return '<div class="period"><b>'+t.m+'월 신청 기간 미정</b><span class="pstate shut">신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span></div>';
+  if (scr || !p) return '';
   var when = (p.from ? dayText(p.from)+' '+(p.fromTime || '00:00') : '미정') + ' ~ ' + (p.to ? dayText(p.to)+' '+(p.toTime || '하루 종료 시') : '미정')+' (한국 시간)';
-  if (!scr) return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+'</div>';
-  return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+
-    (periodOpen() ? '<span class="pstate open">지금 신청 받는 중</span>'
-                  : '<span class="pstate shut">신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span>')+'</div>';
+  return '<div class="period"><b>'+t.m+'월 신청 기간</b> '+esc(when)+'</div>';
 }
 function changePeriod(){
   if (!admin) return;
@@ -717,7 +786,7 @@ function savePeriod(){
     if (mo.draftPeriod === p) delete mo.draftPeriod;
     lastSig = '';
     if (k === cur) render();
-  });
+  },'신청 기간을 저장했습니다.');
 }
 
 /* ---------------- 하루치 일정 모으기 ---------------- */
@@ -792,12 +861,13 @@ function approveBtns(src, id){
 }
 function blockHTML(x, d, mode){
   var c = colorOf(x.dept);
+  if (mode==='screen' && !admin && highlightMine) c+=x.dept===DB.me?' emphasized':' mutedDept';
   if (mode === 'print') return '<div class="blk ed '+c+'">'+esc(blockText(x))+'</div>';
   if (x.pend) {
     var strike = (x.pend === 'del' || x.pend === 'remove') ? ' strike' : '';
-    return '<div class="blk pd'+strike+'" data-key="'+x.src+':'+x.id+':'+d+'">'+
+    return '<div class="blk pd '+c+strike+'" data-key="'+x.src+':'+x.id+':'+d+'">'+
       '<div class="tag">'+PTAG[x.pend]+'</div>'+
-      '<div class="t1">'+esc(x.dept)+'</div>'+(x.prog ? '<div class="t2">&lt;'+esc(x.prog)+'&gt;</div>' : '')+
+      '<div class="t1">'+departmentBadge(x.dept)+'</div>'+(x.prog ? '<div class="t2">&lt;'+esc(x.prog)+'&gt;</div>' : '')+
       '<div class="t2">'+esc(x.time)+'</div>'+(x.note ? '<div class="t2">*'+esc(x.note)+'</div>' : '')+approveBtns(x.src, x.id)+'</div>';
   }
   if (x.adj) {
@@ -834,7 +904,7 @@ function calHTML(mode, part){
   h += '<div class="cal"><div class="cal-head"><div></div><div style="font-size:14px">요일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div></div>';
   weeks.forEach(function(w, wi){
     var no = (part ? part[0] : 0) + wi + 1;
-    h += '<div class="wk"><div class="wlabel">'+no+'주</div>'+
+    h += '<div class="wk'+(mode==='screen' && cur===todayStr().slice(0,7) && w.indexOf(+todayStr().slice(8))>=0?' thisweek':'')+'"><div class="wlabel">'+no+'주</div>'+
       '<div class="lab r1" style="grid-row:1">날짜</div><div class="lab r2" style="grid-row:2">오전</div><div class="lab" style="grid-row:3">오후</div>';
     w.forEach(function(d, i){
       var col = 'grid-column:'+(i+3)+';', last = i === 4 ? ' c5' : '';
@@ -843,8 +913,8 @@ function calHTML(mode, part){
              '<div class="half am out'+last+'" style="'+col+'grid-row:2"></div><div class="half pm out'+last+'" style="'+col+'grid-row:3"></div>';
         return;
       }
-      var hn = holName(d);
-      h += '<div class="date'+(hn ? ' red' : '')+last+'" style="'+col+'grid-row:1">'+d+'</div>';
+      var hn = holName(d), today=mode==='screen' && cur+'-'+pad(d)===todayStr();
+      h += '<div class="date'+(hn ? ' red' : '')+(today?' today':'')+last+'" style="'+col+'grid-row:1">'+(today?'오늘 ':'')+d+'</div>';
       if (hn) { h += '<div class="half hol'+last+'" style="'+col+'grid-row:2/4">'+holHTML(hn)+'</div>'; return; }
       var it = itemsFor(d, mode), blk = function(x){ return blockHTML(x,d,mode); };
       if (it.some(isFull)) {
@@ -1149,7 +1219,7 @@ function formHTML(mode){
   for (var i = 0; i < total; i++) {
     var r = rows[i], pk = r && r.pend && scr ? r.pend.kind : null;
     var rid = r ? 'r:'+r.id : 'b:'+i;
-    h += '<tr'+(pk ? ' class="pdrow'+(pk === 'del' ? ' delrow' : '')+'"' : '')+'><td class="no">'+(i+1)+'</td>';
+    h += '<tr'+(pk ? ' class="pdrow'+(pk === 'del' ? ' delrow' : '')+'"' : '')+'><td class="no">'+(scr && r && r.dept?'<span class="dept-badge '+colorOf(r.dept)+'">'+(i+1)+'</span>':i+1)+'</td>';
     cols.forEach(function(f){
       var v = r ? (f === 'dates' ? [selText(r.sel)].concat(rowDayNotes(r, 'print')).filter(Boolean).join(', ') : f === 'person' ? (mgrOf(r.dept) || r.person || '') : (r[f]||'')) : '';
       if (!scr) { h += '<td>'+esc(v)+'</td>'; return; }
@@ -1229,15 +1299,13 @@ function barHTML(){
        (admin ? '<button data-act="view" data-v="dept" class="'+(view === 'dept' ? 'on' : '')+'">부서</button>' : '')+
        '<button data-act="view" data-v="help" class="'+(view === 'help' ? 'on' : '')+'">사용법</button>'+
        '<button data-act="view" data-v="talk" class="'+(view === 'talk' ? 'on' : '')+'">문의'+(admin && DB.postsWaiting ? ' <b class="cnt">'+DB.postsWaiting+'</b>' : '')+'</button></div>';
-  h += '<div class="grow"></div>';
+  h += '<div class="grow"></div><span id="saveState" role="status">'+esc(lastSave)+'</span>';
   if (admin) {
     var pc = mo.rows.filter(function(r){ return r.pend; }).length + mo.ops.filter(function(o){ return o.pend; }).length;
     if (pc) h += '<button class="pend" data-act="pend">대기 '+pc+'건</button>';
   }
   if (view === 'form' || view === 'cal') h += '<button class="btn" data-act="print">인쇄</button>';
   if (admin) h += '<button class="btn '+(mo.confirmed ? 'done' : 'primary')+'" data-act="confirm">'+(mo.confirmed ? '✓ '+t.m+'월 확정됨' : t.m+'월 확정')+'</button>';
-  else if (mo.confirmed && periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 확정됨 · 새로 적은 일정은 관리자 승인 후 반영돼요</span>';
-  else if (!periodOpen()) h += '<span style="font-size:13px;color:#5D636B">'+t.m+'월 신규 신청 불가 · 기존 신청 수정·삭제는 관리자 승인 후 반영돼요</span>';
   return h;
 }
 /* 달 고르기: 위쪽 'N년 N월'을 누르면 열두 달이 펼쳐짐 */
@@ -1320,19 +1388,19 @@ document.getElementById('main').addEventListener('input', function(e){
 function howtoHTML(){
   var h = '<div class="howto-b">'+
   '<h3>신청서 적기</h3><ol>'+
-  '<li>맨 아래 빈 줄의 <b>프로그램명</b>을 적으면 줄이 생겨요.</li>'+
+  '<li><b>＋ 신청 추가</b>를 누르거나 맨 아래 빈 줄의 <b>프로그램명</b>을 적으면 줄이 생겨요.</li>'+
   '<li><b>이용날짜</b> 칸을 누르면 달력이 펼쳐져요. 요일(월~금)을 누르면 <b>매주</b>, 날짜를 누르면 <b>그날만</b> 켜고 꺼져요. 공휴일은 저절로 빠져요.</li>'+
   '<li><b>이용시간</b> 칸을 누르면 시간 고르는 칸이 펼쳐져요. 자주 쓰는 시간·시작/끝 버튼을 누르거나 <i>1330 1500</i>, <i>1시반~3시</i> 처럼 적어도 돼요.</li>'+
   '<li>아래 막대에는 고른 날 다른 부서가 쓰는 시간이 보여요. 파란 네모를 끌면 시간이 바뀌고, 날짜 줄의 네모를 끌면 <b>그날만</b> 다른 시간·날짜로 옮겨져요. 휴대폰·태블릿은 실수로 바뀌지 않게 <b>🔒 잠김</b>으로 시작해요.</li>'+
   '<li><b>기타</b>에 적은 메모는 현황표에 <i>*메모</i>로 나와요. <b>겹치면 양보</b>를 켜면 다른 일정과 겹치는 시간만큼 저절로 줄어들어요.</li>'+
-  '<li>줄을 없애려면 줄 끝 <b>지우기</b>.</li></ol>'+
+  '<li>줄을 없애려면 줄 끝 <b>지우기</b>.</li><li>신청 내역을 확인한 뒤 <b>작성 완료</b>를 누르세요. 일정이 없어도 완료할 수 있고, 다시 수정하면 작성 중으로 돌아갑니다. 현황표에서 <b>우리 부서 강조</b>로 일정을 찾을 수 있습니다. 반려 사유는 상단 반려 내역에서 확인하세요.</li></ol>'+
   '<h3>현황표</h3><p>우리 부서 칸을 눌러 글자를 고치면 <b>그날만</b> 바뀌어요. 칸에 마우스를 올리면 나오는 <b>×</b>는 그날만 빼기, 빈 곳을 누르면 그날 하루짜리 일정을 적어요. '+
   '빨간 테두리는 다른 일정과 <b>겹침</b>이에요. 겹친 부서 이름에 마우스를 올리면 담당자가 보여요. 담당자끼리 시간을 맞춰 주세요.</p>'+
   '<h3>신청 기간과 확정</h3><p>신규 신청은 한국 시간으로 시작 시각부터 마감 시각 직전까지 가능해요. 기간 미정·기간 밖이거나 관리자가 확정한 달에 기존 신청을 수정·삭제하면 바로 바뀌지 않고 점선의 <b>승인 대기</b>가 돼요. 관리자가 승인하면 반영돼요.</p>'+
   '<h3>인쇄 · 휴대폰</h3><p><b>인쇄</b>를 누르면 보고 있는 신청서나 현황표가 A4 한 장으로 나와요. 휴대폰에서는 현황표가 한 주씩 나오고 ◀ ▶ 로 넘겨요. 크롬의 <b>설치</b>나 <b>홈 화면에 추가</b>로 앱처럼 쓸 수 있어요.</p>';
   if (admin) h += '<h3>관리자</h3><ul>'+
     '<li><b>부서</b> 탭: 부서 이름·담당자·비밀번호. 비밀번호를 바꾸거나 없애면 그 부서 기기는 다시 들어와야 해요.</li>'+
-    '<li>신청서 위에서 날짜와 시간을 정한 뒤 <b>기간 저장</b>을 누르세요. 두 날짜를 모두 비우고 저장하면 접수가 중단돼요. 기간 밖에 부서가 고치면 승인 대기. 그 아래에 <b>아직 안 적은 부서</b>.</li>'+
+    '<li>신청서 위에서 날짜와 시간을 정한 뒤 <b>기간 저장</b>을 누르세요. 두 날짜를 모두 비우고 저장하면 접수가 중단돼요. 기간 밖에 부서가 고치면 승인 대기. 상단에서 부서별 작성 상태를 확인하고 월별 공지를 게시할 수 있어요.</li>'+
     '<li><b>N월 확정</b>을 누르면 그 뒤 부서가 고친 것은 승인 대기. 위쪽 <b>대기 N건</b>을 눌러 승인·반려.</li>'+
     '<li>관리자가 고친 것은 확정·기간과 상관없이 바로 반영. <b>N월 전부 지우기</b>는 그 달만.</li>'+
     '<li><b>문의</b> 탭 숫자 = 아직 답하지 않은 글.</li></ul>';
@@ -1340,7 +1408,7 @@ function howtoHTML(){
 }
 
 function render(){
-  displayedOpen = M() && periodOpen();
+  displayedDay=todayStr(); displayedOpen = M() && periodOpen();
   dCache = {}; ORIG = {};
   var ae = document.activeElement, fk = ae && ae.dataset ? (ae.dataset.key || ae.dataset.dk) : null;
   /* 적는 중인 칸: 아직 저장 안 된 글자와 커서 위치를 다시 그린 뒤에도 그대로 */
@@ -1358,6 +1426,7 @@ function render(){
   else if (view === 'talk') { html = talkHTML(); if (POSTS === null && !postsLoading) loadPosts(); }
   else if (isPhone()) { cls += ' phone'; html = phoneWeekHTML(); }
   else html = calHTML('screen');
+  if ((admin || DB.me) && (view==='cal' || view==='form')) html=html.replace('</h1>',function(){return '</h1>'+overview();});
   main.innerHTML = '<section class="'+cls+'" id="sheet" data-view="'+(!admin && !DB.me ? 'choose' : view)+'">'+html+'</section>';
   if (fk) {
     var q = window.CSS && CSS.escape ? CSS.escape(fk) : fk;
@@ -1416,20 +1485,136 @@ document.getElementById('askNo').onclick = closeAsk;
 document.getElementById('askPin').addEventListener('keydown', function(e){ if (e.key === 'Enter' && askFn) askFn(); });
 
 /* ---------------- 승인 / 반려 ---------------- */
-function decide(src, id, ok){
-  var mo = M();
-  if (src === 'row') {
-    var i = mo.rows.findIndex(function(r){ return r.id === id; }); if (i < 0) return;
-    var r = mo.rows[i], k = r.pend && r.pend.kind;
-    if (ok) { if (k === 'del') { mo.rows.splice(i,1); mo.ops = mo.ops.filter(function(o){ return !opOfRow(o, id); }); } else r.pend = null; }
-    else { if (k === 'new') mo.rows.splice(i,1); else if (k === 'edit') { Object.assign(r, clone(r.pend.prev)); r.pend = null; } else r.pend = null; }
-  } else {
-    var j = mo.ops.findIndex(function(o){ return o.id === id; }); if (j < 0) return;
-    var o = mo.ops[j], k2 = o.pend && o.pend.kind;
-    if (o.type === 'remove') { if (ok) o.pend = null; else mo.ops.splice(j,1); return; }
-    if (ok) { if (k2 === 'del') mo.ops.splice(j,1); else o.pend = null; }
-    else { if (k2 === 'new') mo.ops.splice(j,1); else if (k2 === 'edit') { o.blk = o.pend.prev; o.pend = null; } else o.pend = null; }
+/* 월별 접수 및 작성 현황 */
+var highlightMine = false, toastTimer, lastSave = '', saveError = false;
+function toast(text){
+  var el = document.getElementById('feedbackToast');
+  clearTimeout(toastTimer);
+  el.textContent = text; el.hidden = false;
+  toastTimer = setTimeout(function(){ el.hidden = true; },3200);
+}
+function saveState(text){
+  lastSave = text;
+  var el = document.getElementById('saveState');
+  if (el) el.textContent = text;
+}
+function departmentBadge(name){
+  return '<span class="dept-badge '+colorOf(name)+'">'+esc(name)+'</span>';
+}
+function statusOf(name){
+  var record = (M().progress || []).find(function(x){ return x.dept === name; });
+  return !record ? '미작성' : record.done ? '작성 완료' : '작성 중';
+}
+function localProgress(mo,name,done){
+  mo.progress = (mo.progress || []).filter(function(x){ return x.dept !== name; });
+  mo.progress.push({dept:name,done:done ? 1 : 0});
+}
+function periodInfo(){
+  var p = M().period;
+  if (!p || !p.from || !p.to) return {label:'기간 미정',detail:'신규 신청 불가',clock:''};
+  var start = Date.parse(p.from+'T'+(p.fromTime || '00:00')+':00+09:00');
+  var end = p.toTime ? Date.parse(p.to+'T'+p.toTime+':00+09:00') : Date.parse(p.to+'T00:00:00+09:00')+86400000;
+  var now = Date.now()+(DB.offset || 0), early = now < start, closed = now >= end;
+  var mins = Math.ceil(((early ? start : end)-now)/60000);
+  var left = (mins>=1440 ? Math.floor(mins/1440)+'일 ' : '')+(mins>=60 ? Math.floor(mins%1440/60)+'시간 ' : '')+mins%60+'분';
+  return {label:early ? '접수 예정' : closed ? '접수 마감' : '접수 중',
+    detail:dayText(p.from)+' '+(p.fromTime || '00:00')+' ~ '+dayText(p.to)+' '+(p.toTime || '하루 종료 시'),
+    clock:closed ? '' : (early ? '시작까지 ' : '마감까지 ')+left};
+}
+function pendingList(){
+  var list = [];
+  ['row','op'].forEach(function(kind){
+    M()[kind+'s'].forEach(function(x){ if (x.pend) list.push({kind:kind,x:x}); });
+  });
+  return list;
+}
+function adminSummary(){
+  var complete = DB.depts.filter(function(d){ return statusOf(d.name)==='작성 완료'; }).length;
+  var days = [];
+  weeksOf().forEach(function(w){ w.forEach(function(d){
+    if (d>0 && d<=dim() && !holName(d) && itemsFor(d,'screen').some(function(x){ return x.ovWith.length; })) days.push(d);
+  }); });
+  var n = pendingList().length;
+  return '<div class="summary"><div>작성 완료<strong>'+complete+' / '+DB.depts.length+'</strong></div><div>미완료<strong>'+(DB.depts.length-complete)+'개 부서</strong></div>'+
+    '<div class="'+(days.length?'warn':'')+'">일정 겹침<strong>'+days.length+'일</strong></div>'+
+    '<button data-act="pend" '+(n?'':'disabled')+'>승인 대기<strong>'+n+'건'+(n?' ›':'')+'</strong></button></div>'+
+    (days.length?'<div class="conflictDays">겹치는 날짜　'+days.join('일 · ')+'일</div>':'')+
+    '<div class="progressList">'+DB.depts.map(function(d){
+      var s = statusOf(d.name);
+      return '<span>'+departmentBadge(d.name)+' <b class="'+(s==='작성 완료'?'finished':'')+'">'+s+'</b></span>';
+    }).join('')+'</div>';
+}
+function overview(){
+  var mo=M(), info=periodInfo(), open=periodOpen();
+  var h='<div class="overview"><div class="lineup"><span class="pill '+(open?'green':info.label==='접수 예정'?'blue':'')+'">'+info.label+'</span>'+
+    (mo.confirmed?'<span class="pill blue">월 일정 확정</span>':'')+
+    '<span>'+esc(info.detail)+'</span><strong id="countdown">'+info.clock+'</strong></div>';
+  if (!admin && (!open || mo.confirmed)) h+='<div class="subline">'+(!open?'신규 신청 불가 · 기존 신청 수정 및 삭제':'신규 신청 및 변경')+' 요청은 관리자 승인 후 반영돼요.</div>';
+  if (admin) h+=adminSummary();
+  if (mo.announcement || admin) h+='<div class="broadcast"><b>공지사항</b><span>'+esc(mo.announcement || '이번 달 공지가 없습니다.')+'</span>'+
+    (admin?'<button class="minor" data-act="announce">'+(mo.announcement?'수정':'공지 작성')+'</button>':'')+'</div>';
+  var notes=(mo.feedback || []).filter(function(f){return admin || f.dept===DB.me;});
+  if (notes.length) h+='<details class="decisions"><summary>반려 내역 '+notes.length+'건 · '+esc(notes[0].subject)+'</summary>'+
+    notes.map(function(f){return '<div>'+departmentBadge(f.dept)+' '+esc(f.subject)+' · '+whenText(f.created_at)+'<p>'+esc(f.reason)+'</p></div>';}).join('')+'</details>';
+  h+='<div class="lineup toolsRow">';
+  if (!admin) {
+    var done=statusOf(DB.me)==='작성 완료';
+    h+=departmentBadge(DB.me)+'<b id="myStage">'+statusOf(DB.me)+'</b>';
+    if (view==='form') h+='<button class="minor" data-act="finish">'+(done?'완료 취소':'✓ 작성 완료')+'</button>';
+    if (view==='cal') h+='<button class="minor" aria-pressed="'+highlightMine+'" data-act="highlight">우리 부서 강조'+(highlightMine?' ✓':'')+'</button>';
   }
+  if (canApply()) h+='<button class="minor addRequest" data-act="addRequest">＋ 신청 추가</button>';
+  return h+'</div></div>';
+}
+function describe(item,d){
+  if (!item) return '없음';
+  return [item.prog || '프로그램명 없음',d ? d+'일' : selText(item.sel),item.time,item.note,item.yieldOk?'겹치면 양보':''].filter(Boolean).join(' · ');
+}
+function comparison(entry,readOnly){
+  var x=entry.x, row=entry.kind==='row', removed=x.type==='remove';
+  var current=row?x:removed?M().rows.find(function(r){return r.id===x.rowId;}):x.blk;
+  var before=removed?current:x.pend.prev, after=removed || x.pend.kind==='del'?null:current;
+  if (!row && current && current.from && !before) before=M().rows.find(function(r){return r.id===current.rowId;});
+  var title=removed?'이날 빼기':x.pend.kind==='del'?'삭제':before?'변경':'신규';
+  return '<article class="compare">'+departmentBadge(current && current.dept || '부서 미정')+' <b>'+title+' 요청</b>'+
+    '<div class="pair"><div><small>기존 일정</small>'+esc(describe(before,!row && (current && current.from || x.d)))+'</div>'+
+    '<div><small>요청 내용</small>'+esc(after?describe(after,x.d):'삭제 요청')+'</div></div>'+
+    (readOnly?'':'<div class="lineup"><button class="minor" data-act="reason" data-id="'+x.id+'" data-src="'+entry.kind+'">반려 사유 작성</button>'+
+    '<button class="minor addRequest" data-act="acceptRequest" data-id="'+x.id+'" data-src="'+entry.kind+'">승인</button></div>')+'</article>';
+}
+var reviewEntry;
+function panel(title,content){
+  var dlg=document.getElementById('workDialog');
+  dlg.innerHTML='<div class="lineup"><h2 id="dialogTitle">'+title+'</h2><button class="minor" data-act="closePanel">닫기</button></div>'+content;
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop=0;
+}
+function showReview(src,id,reject){
+  var list=pendingList().filter(function(e){return !id || (e.kind===src && e.x.id===id);});
+  if (!list.length) return toast('처리할 요청이 없어요.');
+  if (reject) {
+    reviewEntry=list[0];
+    panel('반려 사유',comparison(list[0],true)+
+      '<label>해당 부서에 전달할 내용<textarea id="reasonText" maxlength="300" placeholder="예: 같은 시간에 다른 부서 일정이 있습니다."></textarea></label>'+
+      '<button class="btn primary" data-act="sendReason">반려하기</button>');
+  } else panel('승인 대기 · '+list.length+'건',list.map(comparison).join(''));
+}
+function processRequest(entry,ok,reason){
+  if (!admin || !entry || pending) return toast('저장이 끝난 후 다시 시도해 주세요.');
+  document.getElementById('workDialog').close();
+  sendMonth('/approve',{kind:entry.kind,id:entry.x.id,expected:entry.x,ok:ok,reason:reason || ''},ok?'승인했습니다.':'반려 사유를 전달했습니다.');
+}
+function finishMonth(){
+  if (pending) return toast('저장이 끝난 후 다시 눌러 주세요.');
+  var mo=M(), name=DB.me, k=cur, done=statusOf(name)!=='작성 완료';
+  if (!name || admin) return;
+  var has=mo.rows.some(function(r){return r.dept===name;}) || mo.ops.some(function(o){return o.blk && o.blk.dept===name;});
+  ask({text:ym().m+'월 '+name+' · '+(done?(has?'일정을 확인하고 작성 완료로 표시할까요?':'신청할 일정이 없는 것으로 작성 완료할까요?'):'작성 중으로 바꿀까요?'),
+    okLabel:done?'작성 완료':'완료 취소',onOk:function(){
+      send(function(){return api('POST','/month/progress',{ym:k,done:done});},function(){
+        localProgress(mo,name,done); lastSig='';render();
+      },done?'작성 완료로 표시했습니다.':'작성 중으로 변경했습니다.');
+    }});
 }
 
 /* ---------------- 현황표 칸에서 바로 고치기 ---------------- */
@@ -1611,14 +1796,8 @@ function changeDept(el){
 }
 
 /* ---------------- 버튼 ---------------- */
-function goPending(){
-  var mo = M();
-  var inCal = mo.ops.some(function(o){ return o.pend; }) || mo.rows.some(function(r){ return r.pend && r.pend.kind !== 'del'; });
-  view = inCal ? 'cal' : 'form'; save(); render();
-  var el = document.querySelector(view === 'cal' ? '#sheet .blk.pd' : '#sheet tr.pdrow');
-  if (el) { el.scrollIntoView({block:'center', behavior:'smooth'}); el.classList.add('flash'); setTimeout(function(){ el.classList.remove('flash'); }, 2600); }
-}
 document.addEventListener('click', function(e){
+  if (pending && e.target.closest('[data-act="switchDept"],[data-act="adminExit"]')) return toast('저장 중입니다. 잠시 후 다시 눌러 주세요.');
   if (askFn && !e.target.closest('#ask')) closeAsk();
   if (mp && !e.target.closest('.mpick') && !e.target.closest('[data-act="mp"]')) { mp = null; render(); }
   var b = e.target.closest('button[data-act]');
@@ -1682,21 +1861,42 @@ document.addEventListener('click', function(e){
       return ask({text: '이 글을 지울까요?', okLabel:'지우기', danger:true, at:b,
         onOk:function(){ api('DELETE', '/posts/' + did).then(function(d){ POSTS = d.posts; if (admin) loadMonth(cur).then(render, render); else render(); }, function(e){ ask({text: '지우지 못했어요. ' + e.message, okLabel:'확인', onOk:function(){}}); }); }});
     case 'print': preparePrint(); return setTimeout(function(){ window.print(); }, 60);
-    case 'pend': return goPending();
+    case 'highlight': highlightMine=!highlightMine; return render();
+    case 'addRequest':
+      if (!canApply()) return render();
+      view='form'; openTime=openPick=null; save(); render();
+      var input=document.querySelector('#sheet input[data-key^="b:"][data-f="'+(admin?'dept':'prog')+'"]');
+      if (input) { input.scrollIntoView({block:'center'});input.focus(); }
+      return;
+    case 'finish': return finishMonth();
     case 'hideNotice': mo.imported = null; return commit();
-    case 'approve': case 'reject':
+    case 'closePanel': return document.getElementById('workDialog').close();
+    case 'announce':
       if (!admin) return;
-      decide(b.dataset.src, b.dataset.id, act === 'approve'); markSynced();
-      sendMonth('/approve', {kind: b.dataset.src === 'row' ? 'row' : 'op', id: b.dataset.id, ok: act === 'approve'});
-      return commit();
-    case 'switchDept': DB.me = null; deptToken = null; return commit();
-    case 'adminExit': admin = false; adminToken = null; if (location.hash) history.replaceState(null, '', location.pathname + location.search); if (view === 'dept') view = 'cal'; return commit();
+      return panel(ym().m+'월 공지사항','<label>모든 부서에 표시됩니다. 비우고 저장하면 공지가 내려갑니다.<textarea id="announcement" maxlength="500">'+esc(mo.announcement)+'</textarea></label><button class="btn primary" data-act="saveNotice">공지 저장</button>');
+    case 'saveNotice':
+      if (!admin) return;
+      var text=document.getElementById('announcement').value.trim(), monthKey=cur;
+      document.getElementById('workDialog').close();
+      return send(function(){return api('POST','/month/announcement',{ym:monthKey,text:text});},function(){mo.announcement=text;lastSig='';render();},text?'공지를 게시했습니다.':'공지를 내렸습니다.');
+    case 'pend': if (admin) showReview(); return;
+    case 'approve': case 'reject': case 'reason':
+      if (admin) showReview(b.dataset.src,b.dataset.id,act!=='approve');
+      return;
+    case 'acceptRequest':
+      return processRequest(pendingList().find(function(e){return e.kind===b.dataset.src && e.x.id===b.dataset.id;}),true);
+    case 'sendReason':
+      var reason=document.getElementById('reasonText');
+      if (!reason.value.trim()) { reason.setCustomValidity('반려 사유를 적어 주세요.');reason.reportValidity();reason.oninput=function(){reason.setCustomValidity('');};return; }
+      return processRequest(reviewEntry,false,reason.value.trim());
+    case 'switchDept': DB.me = null; deptToken = null; resetSession(); return commit();
+    case 'adminExit': admin = false; adminToken = null; resetSession(); if (location.hash) history.replaceState(null, '', location.pathname + location.search); if (view === 'dept') view = 'cal'; return commit();
     case 'pickDept':
       var d = deptOf(b.dataset.name); if (!d) return;
       var deptLogin = function(v){ return api('POST', '/login', {dept:d.name, pin:v}).then(function(r){ deptToken = r.token; return null; }, function(e){ return e.message; }); };
-      if (!d.hasPin) return deptLogin('').then(function(err){ if (err) return ask({text:err, okLabel:'확인', onOk:function(){}}); DB.me = d.name; commit(); });
+      if (!d.hasPin) return deptLogin('').then(function(err){ if (err) return ask({text:err, okLabel:'확인', onOk:function(){}}); DB.me = d.name; reloadForRole(); commit(); });
       return ask({text: d.name+' 비밀번호를 적어 주세요.', pin:true, okLabel:'들어가기', check:deptLogin, at:b, below:true,
-        onOk:function(){ DB.me = d.name; }});
+        onOk:function(){ DB.me = d.name; reloadForRole(); }});
     case 'adminEnter': return adminLogin(b);
     case 'clearPin':
       var cd = DB.depts[+b.dataset.i]; if (!admin || !cd) return;
@@ -1704,11 +1904,20 @@ document.addEventListener('click', function(e){
         onOk:function(){ cd.hasPin = false; send(function(){ return api('PUT', '/depts', {action:'pin', name:cd.name, pin:''}); }); }});
   }
 });
+function resetSession(){
+  sessionVersion++; lastSig="";
+  highlightMine=false; lastSave=''; POSTS=null; DRAFT=''; RDRAFT={};reviewEntry=null;
+  Object.keys(DB.months).forEach(function(k){DB.months[k].feedback=[];DB.months[k].progress=[];});
+}
+function reloadForRole(){
+  resetSession();
+  loadMonth(cur).then(render,loadFailed);
+}
 function adminLogin(at){
       if (admin) return;
       var first = !DB.adminSet;
       ask({text: first ? '처음이라 관리자 비밀번호를 정해 주세요 (4자리 이상).' : '관리자 비밀번호를 적어 주세요.', pin:true, okLabel:'들어가기', at:at, below:true,
-        check: adminCheck(first), onOk:function(){ DB.adminSet = true; admin = true; }});
+        check: adminCheck(first), onOk:function(){ DB.adminSet = true; admin = true; reloadForRole(); }});
 }
 function adminCheck(first){
   return function(v){
