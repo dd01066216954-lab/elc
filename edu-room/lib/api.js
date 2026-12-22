@@ -81,8 +81,11 @@ async function route(request, env, url) {
   if (path === '/month/period' && method === 'POST') {
     admin();
     // 신청 기간 (모든 부서 같은 기간). 두 날짜가 모두 있어야 접수
-    const ym = ymOf(body.ym), from = dayOf(body.from), to = dayOf(body.to);
-    if (from && to && from > to) throw new Bad('시작일이 마감일보다 늦어요.');
+    const ym = ymOf(body.ym);
+    const from = endpoint(body.from, body.fromTime), to = endpoint(body.to, body.toTime);
+    if ((body.fromTime == null) !== (body.toTime == null)) throw new Bad('시작과 마감 시간을 모두 입력해 주세요.');
+    if (from && to && from === to && from.includes('T')) throw new Bad('마감 시각은 시작 시각보다 늦어야 해요.');
+    if (from && to && from > to) throw new Bad('시작 시각이 마감 시각보다 늦어요.');
     await monthMustExist(db, ym);
     await db.prepare('UPDATE months SET open_from = ?, open_to = ? WHERE room = ? AND ym = ?').bind(from, to, ROOM, ym).run();
     return json({ ok: true });
@@ -158,7 +161,7 @@ async function monthPayload(env, ym) {
     ym,
     confirmed: !!mo.confirmed,
     imported: mo.imported_from ? { from: mo.imported_from, n: mo.imported_n } : null,
-    period: mo.open_from || mo.open_to ? { from: mo.open_from || '', to: mo.open_to || '' } : null,
+    period: readPeriod(mo),
     rows: rows.results.map(rowOut),
     ops: ops.results.map(opOut),
     depts: depts.results.map((d) => ({ name: d.name, ci: d.color_idx, hasPin: !!d.pin_hash, manager: d.manager || '' })),
@@ -167,7 +170,7 @@ async function monthPayload(env, ym) {
     postsWaiting: waiting ? waiting.n : 0, // 아직 답하지 않은 건의·문의 수 (관리자 '소통' 탭에 표시)
     times: times.results,
     holidays, // {'2026-10-09': '한글날'} 또는 null (못 받았고 저장된 것도 없음 → 화면의 기본 목록)
-    today: kstToday(),
+    today: kstToday(), serverNow: Date.now(),
   };
 }
 
@@ -201,11 +204,13 @@ async function monthMustExist(db, ym) {
   if (!(await db.prepare('SELECT 1 FROM months WHERE room = ? AND ym = ?').bind(ROOM, ym).first())) await ensureMonth(db, ym);
 }
 
-// 신규 접수와 기존 신청의 변경 승인은 별개다. 한국 날짜 기준 양 끝날을 포함한다.
+// 신규 접수와 기존 신청의 변경 승인은 별개다. 한국 시간 기준 시작 시각부터 마감 직전까지.
 async function needsApproval(db, ym, isNew = false) {
   const mo = await db.prepare('SELECT confirmed, open_from, open_to FROM months WHERE room = ? AND ym = ?').bind(ROOM, ym).first();
-  const t = kstToday();
-  const open = mo && mo.open_from && mo.open_to && mo.open_from <= t && t <= mo.open_to;
+  const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
+  // 기존 날짜 전용 설정은 마감일 자정까지 그대로 유지한다.
+  const open = mo && mo.open_from && mo.open_to && mo.open_from <= now &&
+    (mo.open_to.length === 10 ? now.slice(0, 10) <= mo.open_to : now < mo.open_to);
   if (isNew && !open) throw new Bad('신청 기간이 아니어서 신규 신청을 할 수 없어요.', 403);
   return !open || !!mo.confirmed;
 }
@@ -633,9 +638,21 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 function ymOf(v) { if (!YM.test(String(v || ''))) throw new Bad('달이 이상해요.'); return v; }
+function endpoint(date, time) {
+  const day = dayOf(date);
+  if (time == null) return day; // 이전 버전의 날짜 전용 요청
+  if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Bad('시간은 00:00부터 23:59까지 입력해 주세요.');
+  return day ? day + 'T' + time : null;
+}
+function readPeriod(mo) {
+  if (!mo.open_from && !mo.open_to) return null;
+  const [from, fromTime] = (mo.open_from || '').split('T');
+  const [to, toTime] = (mo.open_to || '').split('T');
+  return { from, to, fromTime, toTime };
+}
 function dayOf(v) {
   if (v == null || v === '') return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || isNaN(Date.parse(v))) throw new Bad('날짜가 이상해요.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0,10) !== v) throw new Bad('날짜가 이상해요.');
   return String(v);
 }
 function idOf(v) { if (!ID.test(String(v || ''))) throw new Bad('번호가 이상해요.'); return String(v); }
