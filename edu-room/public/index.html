@@ -576,9 +576,9 @@ function setMonth(data){
     Object.keys(data.holidays).forEach(function(k){ HOL[k] = data.holidays[k]; });
     dCache = {};
   }
-  DB.months[data.ym] = {confirmed:data.confirmed, imported:data.imported, rows:data.rows, ops:data.ops, period:data.period,blocks:data.blocks||[],records:data.records||[],progress:data.progress || [],feedback:data.feedback || [],announcement:data.announcement || ""};
+  DB.months[data.ym] = {confirmed:data.confirmed, imported:data.imported, rows:data.rows, ops:data.ops, period:data.period,hours:data.hours||null,blocks:data.blocks||[],records:data.records||[],progress:data.progress || [],feedback:data.feedback || [],announcement:data.announcement || ""};
   if (DB.me && !deptOf(DB.me)) { DB.me = null; savePrefs(); }
-  if (data.ym === cur) markSynced();
+  if (data.ym === cur) { updateHours(); markSynced(); }
 }
 var sessionVersion=0;
 function loadMonth(k){ var version=sessionVersion; return api('GET', '/month?ym=' + k).then(function(d){ if(version!==sessionVersion) return; lastSig = syncClock(d); setMonth(d); }); }
@@ -627,7 +627,7 @@ function sync(){
     var blocked=checkBlocked(mo,before);
     if(blocked){
       recoverLocal(mo,before);
-      toast(blocked.d+'일 사용 불가 · '+blockLabel(blocked));
+      toast(blocked.message || blocked.d+'일 사용 불가 · '+blockLabel(blocked));
       setTimeout(render,0);return;
     }
   }
@@ -718,10 +718,10 @@ function parseTime(str){
   var h1 = +m[1], m1 = +(m[2]||0), h2 = +m[3], m2 = +(m[4]||0);
   if (h1 > 23 || h2 > 24 || m1 > 59 || m2 > 59) return null;
   if (pm && h1 < 12) h1 += 12;
-  else if (h1 < 8) h1 += 12;
-  if (h2 < 8 || (h2 < 12 && h2*60+m2 <= h1*60+m1)) h2 += 12;
+  else if (h1 < 8 && !/^0/.test(m[1]) && !/오전/.test(s)) h1 += 12;
+  if (!/^0[0-7]$/.test(m[3]) && (h2 < 8 && h1 >= 8 || h2 < 12 && h2*60+m2 <= h1*60+m1)) h2 += 12;
   var a = h1*60+m1, b = h2*60+m2;
-  if (b <= a) return null;
+  if (b <= a || b > 1440) return null;
   return {s:a, e:b, label: pad(h1)+':'+pad(m1)+'~'+pad(h2)+':'+pad(m2)};
 }
 
@@ -1014,7 +1014,7 @@ function timeChips(){
     var t = parseTime(r.time); if (t) cnt[t.label] = (cnt[t.label]||0) + r.n;
   });
   var used = Object.keys(cnt).sort(function(a,b){ return cnt[b] - cnt[a]; });
-  return base.concat(used.filter(function(x){ return base.indexOf(x) < 0; })).slice(0, 7);
+  return base.concat(used.filter(function(x){ return base.indexOf(x) < 0; })).filter(x=>inHours(parseTime(x),{start:TP_A,finish:TP_B})).slice(0, 7);
 }
 function pickerHTML(rid, sel, span){
   var n = dim(), h = '<tr class="pickrow"><td colspan="'+span+'"><div class="picker"><div class="pk-grid" role="group" aria-label="날짜 고르기">';
@@ -1036,22 +1036,29 @@ function pickerHTML(rid, sel, span){
   return h;
 }
 /* ---------------- 이용시간 고르기: 시작·끝 시와 분을 누르면 바로 들어감 ---------------- */
-var TP_H = [8,9,10,11,12,13,14,15,16,17,18,19], TP_M = [0,10,20,30,40,50], TP_A = 480, TP_B = 1170; // 막대 8:00~19:30
-function hLabel(h){ return (h > 12 ? h - 12 : h) + '시'; }
+var TP_M=[0,10,20,30,40,50], TP_A=480, TP_B=1170;
+function updateHours(){
+  var hours=M() && M().hours;
+  TP_A=hours ? hours.start : 480;
+  TP_B=hours ? hours.finish : 1170;
+}
+function hoursLabel(){ return hm(TP_A)+'~'+hm(TP_B); }
+function inHours(t,h){ return !!t && t.s>=h.start && t.e<=h.finish; }
+function hLabel(h){ return pad(h)+'시'; }
 function timePickHTML(rid, r, span){
   var t = r ? parseTime(r.time) : null, sh = t ? Math.floor(t.s/60) : null, sm = t ? t.s%60 : null, eh = t ? Math.floor(t.e/60) : null, em = t ? t.e%60 : null;
   var line = function(lab, k, hv, mv){
-    var h = '<div class="tp-line"><b>'+lab+'</b><span class="tp-ap">오전</span>';
-    TP_H.forEach(function(x){
-      if (x === 12) h += '<span class="tp-ap">오후</span>';
+    var h = '<div class="tp-line"><b>'+lab+'</b>';
+    var low=TP_A+(k==='e'?10:0),high=TP_B-(k==='s'?10:0);
+    for(var x=Math.floor(low/60);x<=Math.floor(high/60);x++){
       h += '<button class="tp-b'+(hv === x ? ' on' : '')+'" data-act="tp" data-row="'+rid+'" data-k="'+k+'h" data-v="'+x+'" aria-pressed="'+(hv === x)+'">'+hLabel(x)+'</button>';
-    });
+    }
     h += '<span class="tp-gap"></span>';
-    TP_M.forEach(function(x){ h += '<button class="tp-b tp-m'+(mv === x && hv != null ? ' on' : '')+'" data-act="tp" data-row="'+rid+'" data-k="'+k+'m" data-v="'+x+'">:'+pad(x)+'</button>'; });
+    TP_M.forEach(function(x){ h += '<button '+(hv!=null && (hv*60+x<low || hv*60+x>high)?'disabled ':'')+'class="tp-b tp-m'+(mv === x && hv != null ? ' on' : '')+'" data-act="tp" data-row="'+rid+'" data-k="'+k+'m" data-v="'+x+'">:'+pad(x)+'</button>'; });
     return h + '</div>';
   };
   var h = '<tr class="pickrow"><td colspan="'+span+'"><div class="tpick">';
-  h += '<div class="tp-line tp-quick"><b>자주</b>'+timeChips().map(function(c){ return '<button type="button" class="tp-b" data-act="tchip" data-row="'+rid+'" data-v="'+c+'">'+c+'</button>'; }).join('')+'</div>';
+  h += '<div class="tp-line tp-quick"><b>이용시간 '+hoursLabel()+'</b>'+timeChips().map(function(c){ return '<button type="button" class="tp-b" data-act="tchip" data-row="'+rid+'" data-v="'+c+'">'+c+'</button>'; }).join('')+'</div>';
   h += line('시작', 's', sh, sm) + line('끝', 'e', eh, em);
   h += busyHTML(rid, r, t);
   h += '<div class="tp-side"><span class="pk-sum">'+(t ? t.label : '시작 시간을 눌러 주세요')+'</span>'+
@@ -1087,7 +1094,7 @@ function busyHTML(rid, r, t){
   var y = TOP + LANE + 4, h = '';
   rows.forEach(function(rw){ rw.y = y; y += rw.n * LANE; });
   h += '<div class="tp-busy'+(tpUnlocked ? '' : ' locked')+'" data-row="'+rid+'" data-days="'+mineDays.join(',')+'" style="height:'+(y+2)+'px">';
-  for (var x = 8; x <= 19; x++) h += '<span class="tp-tick" style="left:'+tpPos(x*60)+'%">'+hLabel(x)+'</span>';
+  for (var x=Math.ceil(TP_A/60);x*60<=TP_B;x+=Math.ceil((TP_B-TP_A)/720)) h += '<span class="tp-tick" style="left:'+tpPos(x*60)+'%">'+hLabel(x)+'</span>';
   h += '<span class="tp-day all" data-d="0" style="top:'+TOP+'px;height:'+(LANE+4)+'px">매번</span>';
   rows.forEach(function(rw){
     var on = mineDays.indexOf(rw.d) >= 0 || rw.mine.length;
@@ -1170,8 +1177,8 @@ document.getElementById('main').addEventListener('pointerdown', function(e){
   }
   g.mine = mine; g.kind = mine.dataset.kind; g.id = mine.dataset.id; g.d0 = g.d = +mine.dataset.d;
   g.s0 = +mine.dataset.s; g.e0 = +mine.dataset.e;
-  g.s = mode === 'draw' ? Math.min(m, TP_B - 60) : g.s0;
-  g.e = mode === 'draw' ? g.s + 60 : g.e0;
+  g.s = mode === 'draw' ? Math.max(TP_A,Math.min(m, TP_B - 60)) : g.s0;
+  g.e = mode === 'draw' ? Math.min(TP_B,g.s + 60) : g.e0;
   tpDrag = g;
   mine.classList.add('drag');
   try { bar.setPointerCapture(e.pointerId); } catch(err) {}
@@ -1228,13 +1235,17 @@ function moveDay(rid, kind, id, d0, d, s, e){
 function timePick(b){
   var rid = b.dataset.row, row = rowFor(rid, true); if (!row) return;
   var t = parseTime(row.time), k = b.dataset.k, v = +b.dataset.v;
-  var st = t ? {sh:Math.floor(t.s/60), sm:t.s%60, eh:Math.floor(t.e/60), em:t.e%60} : {sh:null, sm:0, eh:null, em:0};
-  st[k] = v;
-  if (st.sh == null) st.sh = Math.max(8, (st.eh != null ? st.eh : 10) - 1);
-  var a = st.sh*60 + st.sm;
-  if (k.charAt(0) === 's' && (st.eh == null || st.eh*60 + st.em <= a)) { st.eh = st.sh + 1; st.em = st.sm; }
-  if (st.eh*60 + st.em <= a) { st.sh = st.eh - 1; st.sm = st.em; }
-  setTime(rid, pad(st.sh)+':'+pad(st.sm)+'~'+pad(st.eh)+':'+pad(st.em));
+  var start=k[0]==='s', a=t?t.s:TP_A, end=t?t.e:Math.min(TP_B,TP_A+60);
+  var old=start?a:end;
+  var m=k[1]==='h'?v*60+(t?old%60:0):Math.floor(old/60)*60+v;
+  if(start){
+    a=Math.max(TP_A,Math.min(m,TP_B-10));
+    end=Math.min(TP_B,!t || end<=a?a+60:end);
+  }else{
+    end=Math.min(TP_B,Math.max(m,TP_A+10));
+    a=Math.max(TP_A,!t || a>=end?end-60:a);
+  }
+  setTime(rid,hm(a)+'~'+hm(end));
   var f = document.querySelector('[data-act="tp"][data-row="'+openTime+'"][data-k="'+k+'"][data-v="'+v+'"]'); if (f) f.focus();
 }
 
@@ -1485,6 +1496,7 @@ function howtoHTML(){
 }
 
 function render(){
+  updateHours();
   renderPairs=null;
   displayedDay=todayStr(); displayedOpen = M() && periodOpen();
   dCache = {}; ORIG = {};
@@ -1639,11 +1651,31 @@ function freeTimes(d){
 function available(day){
   var days=[];
   for(var d=1;d<=dim();d++) if(dow(d)>0 && dow(d)<6) days.push(d);
-  panel(ym().m+'월 빈 시간','<p class="tip">08:00~19:30 기준 · 승인 대기도 사용 중으로 표시합니다. 다른 부서와 겹쳐도 신청 가능합니다.</p>'+
+  panel(ym().m+'월 빈 시간','<p class="tip">'+hoursLabel()+' 기준 · 승인 대기도 사용 중으로 표시합니다. 다른 부서와 겹쳐도 신청 가능합니다.</p>'+
     days.filter(d=>!day||d===day).map(function(d){
       return '<div class="slot"><b>'+d+'일 ('+WDN[dow(d)]+')</b><div>'+esc(freeTimes(d))+
         blocksOn(d).map(b=>'<div class="blocked">사용 불가 · '+esc(blockLabel(b))+'</div>').join('')+'</div></div>';
     }).join('')+(day?'<button class="minor" data-act="available">한 달 모두 보기</button>':''));
+}
+function manageHours(){
+  function field(id,label,val,first,last){
+    var options='';
+    for(var m=first;m<=last;m+=10) options+='<option value="'+m+'" '+(m===val?'selected':'')+'>'+hm(m)+'</option>';
+    return '<label>'+label+' <select id="'+id+'">'+options+'</select></label>';
+  }
+  panel(cur.slice(0,4)+'년 '+ym().m+'월 교육장 이용시간',
+    '<p class="tip">선택한 달의 모든 이용일에 적용됩니다. 신청서 접수 기간과 마감 시각은 그대로 유지됩니다.</p>'+
+    '<div class="lineup">'+field('openAt','시작',TP_A,0,1430)+field('closeAt','종료',TP_B,10,1440)+'</div>'+
+    '<p>저장하면 이 시간 안에서만 일정을 새로 잡거나 시간을 변경할 수 있어요. 기존 일정은 유지됩니다.</p>'+
+    '<button class="btn primary" data-act="saveHours">이달 이용시간 저장</button>');
+}
+function saveHours(){
+  var h={start:+document.getElementById('openAt').value,finish:+document.getElementById('closeAt').value};
+  if(h.start>=h.finish) return dialogError('종료 시간을 시작보다 늦게 선택해 주세요.');
+  var affected=uniq(M().rows.concat(M().ops.filter(o=>o.type==='add').map(o=>o.blk))
+    .filter(r=>r && r.time && !inHours(parseTime(r.time),h)).map(r=>r.dept));
+  if(affected.length && !window.confirm('새 이용시간을 벗어나거나 시간이 불명확한 일정이 있습니다. '+affected.join(', ')+'의 기존 일정을 유지하고 저장할까요?'))return;
+  submitWork('/month/hours',h,'이달 교육장 이용시간을 저장했습니다.');
 }
 function manageBlocks(){
   var prefix=cur+'-', today=todayStr();
@@ -1705,6 +1737,18 @@ function requestOverlap(entry){
 }
 var undoStep=null;
 function checkBlocked(mo,previous){
+  if(mo.hours){
+    for(var kind of ['rows','ops']){
+      for(var x of mo[kind]){
+        var item=kind==='rows'?x:x.blk;
+        if(!item || !item.time || x.pend?.kind==='del')continue;
+        var prior=previous[kind][x.id] && JSON.parse(previous[kind][x.id]);
+        var oldItem=kind==='rows'?prior:prior?.blk;
+        if(oldItem && oldItem.time===item.time && JSON.stringify(oldItem.sel)===JSON.stringify(item.sel))continue;
+        if(!inHours(parseTime(item.time),mo.hours)) return {message:'교육장 이용시간 '+hoursLabel()+' 안에서 시작과 끝을 입력해 주세요.'};
+      }
+    }
+  }
   var blocks=mo.blocks||[];
   for(var b of blocks){
     for(var row of mo.rows){
@@ -1756,7 +1800,7 @@ function toolMenu(){
     '<button data-act="available">날짜별 빈 시간</button><button data-act="coord">겹침 협의 기록</button>'+
     '<button data-act="undo" '+(!undoStep || undoStep.ym!==cur?'disabled':'')+'>최근 일정 실행 취소</button>'+
     '<button data-act="print">A4 인쇄</button>'+
-    (admin?'<button data-act="blocks">사용 불가 시간</button><button data-act="history">수정 이력 · 복원</button><button data-act="excel">엑셀 다운로드</button>':'')+
+    (admin?'<button data-act="hours">교육장 이용시간</button><button data-act="blocks">사용 불가 시간</button><button data-act="history">수정 이력 · 복원</button><button data-act="excel">엑셀 다운로드</button>':'')+
     '</div><p class="tip">실행 취소는 이 화면의 마지막 일정 편집에 적용됩니다. 다른 변경이 있으면 덮어쓰지 않습니다.</p>');
 }
 function reviewHTML(list){
@@ -1905,6 +1949,7 @@ function overview(){
     if (view==='form') h+='<button class="minor" data-act="finish">'+(done?'완료 취소':'✓ 작성 완료')+'</button>';
     if (view==='cal') h+='<button class="minor" aria-pressed="'+highlightMine+'" data-act="highlight">우리 부서 강조'+(highlightMine?' ✓':'')+'</button>';
   }
+  h+=admin?'<button class="minor" data-act="hours">이용시간 '+hoursLabel()+' 설정</button>':'<span>이용시간 '+hoursLabel()+'</span>';
   h+='<button class="minor" data-act="available">빈 시간</button>'+conflictLink();
   if(undoStep && undoStep.ym===cur) h+='<button class="minor" data-act="undo">↶ 실행 취소</button>';
   if (canApply()) h+='<button class="minor addRequest" data-act="addRequest">＋ 신청 추가</button>';
@@ -2158,6 +2203,8 @@ document.addEventListener('click', function(e){
       var c=shownPairs[+b.dataset.i];
       if(!c) return;
       return submitWork('/month/agree',{d:c.d,pair:c.pair,state:document.getElementById('coordState').value,note:document.getElementById('coordNote').value.trim()},'협의 기록을 저장했습니다.');
+    case 'hours': if(admin) manageHours();return;
+    case 'saveHours': if(admin) saveHours();return;
     case 'blocks': if(admin) manageBlocks(); return;
     case 'newBlock': if(admin) newBlock(); return;
     case 'removeBlock':
