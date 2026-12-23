@@ -446,3 +446,32 @@ test('관리자 지정 시간만 차단, 최근 30건 이력과 복원 및 권�
   await post('/month/block',{remove:(await get()).blocks[0].id});
   assert.equal((await get()).blocks.length,0);
 });
+
+test('관리자 월별 이용시간 연장, 기존 일정 보존과 경계 검사', async () => {
+  const ym='2028-03',today=kstToday();
+  const post=(path,body,as='admin')=>call(path,{as,method:'POST',body:{ym,...body}});
+  const month=async (key=ym)=>(await call('/month?ym='+key,{as:'ju'})).data;
+  await post('/month/period',{from:today,to:today});
+  const original=await month();
+  assert.equal(original.hours,null);
+  const add=(id,time)=>post('/rows',{row:row(id,'주간활동',{time})},'ju');
+  assert.equal((await add('existingHour','09:00~11:00')).status,200);
+  const h={start:600,finish:1320};
+  assert.equal((await post('/month/hours',h,'ju')).status,403);
+  for(const [start,finish] of [[600,600],[800,500],[-10,600],[600,1450],[600,901]]){
+    assert.equal((await post('/month/hours',{start,finish})).status,400);
+  }
+  assert.equal((await post('/month/hours',h)).status,200);
+  const saved=await month();assert.deepEqual(saved.hours,h);assert.deepEqual(saved.period,original.period);
+  assert.equal(saved.rows.find(x=>x.id==='existingHour').time,'09:00~11:00');
+  assert.equal((await month('2028-04')).hours,null);
+  assert.equal((await add('firstHour','10:00~11:00')).status,200);
+  assert.equal((await add('lateHour','20:00~22:00')).status,200);
+  assert.equal((await add('beyond','21:00~22:10')).status,409);
+  assert.equal((await add('early','09:50~11:00')).status,409);
+  assert.equal((await post('/ops',{op:{type:'add',id:'earlyOp',d:1,blk:row('earlyBlock','주간활동',{time:'07:00~08:00'})}},'ju')).status,409);
+  assert.equal((await post('/month/hours',{start:390,finish:1440})).status,200);
+  assert.equal((await add('sunrise','06:30~07:00')).status,200);
+  assert.equal((await add('midnight','23:30~24:00')).status,200);
+  assert.equal((await add('invalidHour','23:30~24:10')).status,409);
+});
