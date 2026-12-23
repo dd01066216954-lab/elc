@@ -47,10 +47,10 @@ function parseTime(str){
   let h1 = +m[1], m1 = +(m[2]||0), h2 = +m[3], m2 = +(m[4]||0);
   if (h1 > 23 || h2 > 24 || m1 > 59 || m2 > 59) return null;
   if (pm && h1 < 12) h1 += 12;
-  else if (h1 < 8) h1 += 12;
-  if (h2 < 8 || (h2 < 12 && h2*60+m2 <= h1*60+m1)) h2 += 12;
+  else if (h1 < 8 && !/^0/.test(m[1]) && !/오전/.test(s)) h1 += 12;
+  if (!/^0[0-7]$/.test(m[3]) && (h2 < 8 && h1 >= 8 || h2 < 12 && h2*60+m2 <= h1*60+m1)) h2 += 12;
   let a = h1*60+m1, b = h2*60+m2;
-  if (b <= a) return null;
+  if (b <= a || b > 1440) return null;
   return {s:a, e:b, label: pad(h1)+':'+pad(m1)+'~'+pad(h2)+':'+pad(m2)};
 }
 
@@ -66,12 +66,19 @@ function dayNumber(ym,d) {
   if(!Number.isInteger(d) || d<1 || d>new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5),0)).getUTCDate()) throw new Bad('날짜를 확인해 주세요.');
   return d;
 }
+async function roomHours(db,ym) {
+  const row=await db.prepare('SELECT value FROM settings WHERE room=? AND key=?').bind(ROOM,'hours:'+ym).first();
+  return row ? JSON.parse(row.value) : null;
+}
 async function allowed(db,ym,item,d,old) {
   if(!item || !item.time) return;
   if(old && old.time===item.time && JSON.stringify(old.sel)===JSON.stringify(item.sel)) return;
-  const blocks=await blocksFor(db,ym);
-  if(!blocks.length) return;
+  const hours=await roomHours(db,ym);
   const t=parseTime(item.time);
+  if(hours && (!t || t.s<hours.start || t.e>hours.finish)){
+    throw new Bad('교육장 이용시간 '+minuteLabel(hours.start)+'~'+minuteLabel(hours.finish)+' 안에서 시작과 끝을 입력해 주세요.',409);
+  }
+  const blocks=await blocksFor(db,ym);
   for(const b of blocks){
     if(d ? d!==b.d : !occurs(ym,b.d,item.sel)) continue;
     if(!d && item.id && await db.prepare("SELECT 1 FROM ops WHERE room=? AND ym=? AND row_id=? AND d=? AND type='remove' AND pend_kind IS NULL").bind(ROOM,ym,item.id,b.d).first()) continue;
@@ -152,7 +159,7 @@ async function extraMonth(db,ym,viewer){
   const blocks=await blocksFor(db,ym);
   const records=viewer ? (await db.prepare('SELECT pair,actor,state,note,at FROM edu_agreements WHERE room=? AND ym=? AND (?=1 OR dept1=? OR dept2=?) ORDER BY id DESC')
     .bind(ROOM,ym,viewer.role==='admin'?1:0,viewer.dept || '',viewer.dept || '').all()).results : [];
-  return {blocks,records};
+  return {blocks,records,hours:await roomHours(db,ym)};
 }
 
 async function route(request, env, url) {
@@ -175,10 +182,17 @@ async function route(request, env, url) {
     const ym=ymOf(url.searchParams.get('ym'));
     return json((await db.prepare("SELECT id,actor,summary,at,json_array_length(snapshot,'$.rows') AS n FROM edu_versions WHERE room=? AND ym=? ORDER BY id DESC LIMIT 30").bind(ROOM,ym).all()).results);
   }
-  if(['/month/block','/month/restore','/month/agree','/approve-many'].includes(path) && method==='POST'){
+  if(['/month/hours','/month/block','/month/restore','/month/agree','/approve-many'].includes(path) && method==='POST'){
     if(path!=='/month/agree') admin();
     const ym=ymOf(body.ym);
     await monthMustExist(db,ym);
+    if(path==='/month/hours'){
+      const {start,finish}=body;
+      if(!Number.isInteger(start) || !Number.isInteger(finish) || start<0 || finish>1440 || start>=finish || start%10 || finish%10)
+        throw new Bad('같은 날짜 안에서 이용 시작과 종료를 10분 단위로 설정해 주세요.');
+      await db.prepare('INSERT OR REPLACE INTO settings(room,key,value) VALUES(?,?,?)')
+        .bind(ROOM,'hours:'+ym,JSON.stringify({start,finish})).run();
+    }
     if(path==='/month/restore') await restoreMonth(db,ym,who,body);
     if(path==='/month/agree') await agreement(db,ym,who,body);
     if(path==='/month/block'){
