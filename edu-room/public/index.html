@@ -691,7 +691,15 @@ var pad = function(n){ return String(n).padStart(2,'0'); };
 function ym(){ var p = cur.split('-'); return {y:+p[0], m:+p[1]}; }
 function dim(){ var t = ym(); return new Date(t.y, t.m, 0).getDate(); }
 function dow(d){ var t = ym(); return new Date(t.y, t.m-1, d).getDay(); }
-function holName(d){ return HOL[cur + '-' + pad(d)] || null; }
+function holName(d){
+  var date = cur + '-' + pad(d), name = HOL[date];
+  if (!name) return null;
+  // API 원본과 공휴일 판정은 유지하고 화면·인쇄·엑셀의 표기만 통일한다.
+  return name.split('·').map(function(part){
+    if (date.endsWith('-01-01') && /^0?1월\s*0?1일$/.test(part.trim())) return '신정';
+    return part.trim().replace(/기독탄신일/g, '성탄절');
+  }).join(' · ');
+}
 function shiftMonth(k, n){ var p = k.split('-'), dt = new Date(+p[0], +p[1]-1+n, 1); return dt.getFullYear() + '-' + pad(dt.getMonth()+1); }
 function M(){ return DB.months[cur]; }
 
